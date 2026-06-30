@@ -1,0 +1,2 @@
+# shadcn/ui components are generated into this folder by `pnpm dlx shadcn@latest add <component>`.
+# Path is configured in components.json (aliases.ui = "@/components/ui").

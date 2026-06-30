@@ -1,0 +1,10 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# Trusted native build scripts (esbuild → tsx/tsup/vitest, sharp → next/image,
+# unrs-resolver → eslint import resolver). Approved so postinstall can run.
+allowBuilds:
+  esbuild: true
+  sharp: true
+  unrs-resolver: true

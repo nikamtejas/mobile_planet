@@ -206,3 +206,75 @@ Before delivering any UI code, verify:
 - [ ] Responsive: 375px, 768px, 1024px, 1440px
 - [ ] No content hidden behind fixed navbars
 - [ ] No horizontal scroll on mobile
+
+---
+
+# Project Addendum — Mobile Planet (overrides + extensions)
+
+> The section above is the skill-generated baseline (ui-ux-pro-max). The rules below are
+> **project-specific extensions** required by the spec (bilingual IN store, low-end Android,
+> SEO-first). On any conflict, **this addendum wins.**
+
+## A1. Bilingual Typography (English + Marathi / Devanagari)
+
+The store renders in `en` and `mr` (Marathi). Marathi uses the **Devanagari** script, which the
+baseline Latin fonts (Rubik / Nunito Sans) do **not** cover.
+
+- **Latin (en):** `Noto Sans` (UI + body) — variable, `font-display: swap`. Pairs metrically with
+  Noto Sans Devanagari for consistent rhythm across scripts; strong legibility on cheap panels.
+- **Devanagari (mr):** `Noto Sans Devanagari` (variable, `font-display: swap`). Noto guarantees
+  full conjunct/matra coverage and avoids tofu (□) glyphs.
+- Wire both via `next/font` with `subsets: ['latin']` + `['devanagari']`; expose as CSS vars
+  `--font-latin` and `--font-deva`. The `<html lang>` / locale selects the stack; never ship the
+  Devanagari font to `en` users (saves ~150–250 KB on the hot path).
+- Devanagari has **taller ascenders/descenders** → use `line-height: 1.6–1.75` for `mr` body, and
+  do not clamp `mr` headings as tightly as Latin. Test the largest Dynamic Type size.
+- Numerals: use **Western Arabic numerals** for prices (₹) in both locales; tabular figures for
+  price columns to prevent CLS.
+
+## A2. Performance Budget (low-end Android is the reference device)
+
+Reference device: **₹8–12k Android, 4G/3G, throttled CPU.** Budgets are hard gates, not aspirations.
+
+| Metric | Budget (mobile, p75) |
+|--------|----------------------|
+| LCP | **≤ 2.5 s** (target 1.8 s) |
+| CLS | **≤ 0.1** |
+| INP | **≤ 200 ms** |
+| TTFB | ≤ 0.8 s |
+| JS shipped to a product/listing route (gzip) | **≤ 170 KB** initial |
+| Largest image (hero) | ≤ 100 KB, AVIF/WebP, explicit `width`/`height` |
+| Web font payload (per locale) | ≤ 2 families, subset, `swap` |
+
+Enforcement: route-level code splitting, RSC by default, `next/image` with `sizes`, no render-blocking
+3rd-party JS, virtualize lists ≥ 50 items, skeletons for > 300 ms loads.
+
+## A3. 3D / WebGL / WebGPU Policy (progressive enhancement ONLY)
+
+> Directly governs the `hero-futuristic` (React Three Fiber / WebGPU) component.
+
+1. **3D must never block LCP.** The LCP element is always static HTML/CSS (heading, poster image,
+   or product photo). 3D mounts **after** hydration via `next/dynamic({ ssr: false })`.
+2. **Capability-gate every 3D scene.** Render 3D only when: device is not `prefers-reduced-motion`,
+   not `navigator.connection.saveData`, has enough memory (`deviceMemory ≥ 4`), and the required API
+   is present. **WebGPU is absent on most low-end Android** → require a WebGL fallback or a static
+   poster; never let a missing renderer break the page.
+3. **Always ship a static poster fallback** (the same framing as the 3D scene) so `en`/`mr` SEO crawlers
+   and no-GPU devices get a meaningful, indexable hero.
+4. **No hotlinked media.** 3D textures/depth maps come from our Cloudinary/S3 bucket via env config,
+   never third-party hosts (e.g. `postimg.cc`).
+5. Keep the 3D bundle out of the initial chunk; lazy-load `three` and friends.
+
+## A4. E-commerce Trust Patterns (new · refurbished · buyback)
+
+- Each product card/PDP must show a **condition badge**: `New`, `Refurbished` (with grade A/B/C),
+  or `Buyback/Exchange`. Use color + icon + text (never color alone).
+- Refurbished PDPs: show warranty, grade definition, and real device photos.
+- Buyback/exchange flow: instant quote, transparent deductions, pickup info.
+- Prices always in **₹ (INR)**, GST-inclusive labelling, EMI hint where relevant.
+
+## A5. Palette note
+
+Baseline generated a green/trust-blue palette ("Pharmacy green"). It is acceptable (green reads as
+"value/deals" in Indian retail) but **flagged for review** — a tech-trust blue or a brand accent may
+fit a phone store better. Revisit before the visual-design milestone; keep semantic tokens stable.

@@ -1,0 +1,30 @@
+{
+  "name": "mobile-planet",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Bilingual (EN/MR) Indian mobile store — new, refurbished & buyback phones.",
+  "engines": {
+    "node": ">=20"
+  },
+  "packageManager": "pnpm@11.9.0",
+  "scripts": {
+    "build:types": "pnpm --filter @mobile-planet/types build",
+    "dev": "pnpm run build:types && pnpm -r --parallel dev",
+    "dev:web": "pnpm run build:types && pnpm --filter @mobile-planet/web dev",
+    "dev:api": "pnpm run build:types && pnpm --filter @mobile-planet/api dev",
+    "build": "pnpm -r build",
+    "start": "pnpm -r --parallel start",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm run build:types && pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "format": "prettier --write \"**/*.{ts,tsx,js,mjs,json,md,css}\"",
+    "format:check": "prettier --check \"**/*.{ts,tsx,js,mjs,json,md,css}\""
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.18.0",
+    "eslint": "^9.18.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0"
+  }
+}

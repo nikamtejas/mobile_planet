@@ -6,6 +6,8 @@ import { pinoHttp } from 'pino-http';
 import { env } from './config/env';
 import { healthRouter } from './routes/health.route';
 import { productsRouter } from './routes/products.route';
+import { authRouter } from './routes/auth.route';
+import { adminRouter } from './routes/admin.route';
 import { errorHandler, notFound } from './middleware/error';
 
 /** Build the Express app (no listen) so it can be imported in tests too. */
@@ -16,7 +18,9 @@ export function createApp() {
   app.use(helmet());
   app.use(cors({ origin: env.CORS_ORIGIN }));
   app.use(express.json({ limit: '1mb' }));
-  app.use(pinoHttp());
+  if (env.NODE_ENV !== 'test') {
+    app.use(pinoHttp());
+  }
   app.use(
     rateLimit({
       windowMs: env.RATE_LIMIT_WINDOW_MS,
@@ -27,6 +31,8 @@ export function createApp() {
   );
 
   app.use('/health', healthRouter);
+  app.use('/api/auth', authRouter);
+  app.use('/api/admin', adminRouter);
   app.use('/api/products', productsRouter);
 
   app.use(notFound);

@@ -40,8 +40,31 @@ cp apps/web/.env.example apps/web/.env.local
 pnpm dev            # builds shared types, then runs web + api + types-watch in parallel
 # or individually:
 pnpm dev:web        # http://localhost:3000
-pnpm dev:api        # http://localhost:4000  (GET /health, /api/products)
+pnpm dev:api        # http://localhost:4000
+
+pnpm --filter @mobile-planet/api seed   # admin user + sample products (needs MONGODB_URI)
 ```
+
+### API endpoints
+
+| Method | Path | Notes |
+|--------|------|-------|
+| GET | `/health` | liveness + DB state |
+| POST | `/api/auth/otp/request` | `{ mobile }` → sends OTP (dev: returned as `devCode`) |
+| POST | `/api/auth/otp/verify` | `{ mobile, code }` → `{ accessToken, refreshToken, user }` |
+| POST | `/api/auth/google` | `{ idToken }` → tokens (needs `GOOGLE_CLIENT_ID`) |
+| POST | `/api/auth/refresh` | `{ refreshToken }` → rotated pair (reuse ⇒ family revoked) |
+| POST | `/api/auth/logout` | `{ refreshToken }` → 204 |
+| GET | `/api/auth/me` | **Bearer** access token → current user |
+| GET | `/api/admin/ping` | **Bearer** + `admin` role (RBAC) |
+| GET | `/api/products` | paginated, zod-validated, indexed |
+
+Auth: short-lived JWT access + rotating JWT refresh (DB-backed, reuse detection). SMS is stubbed
+behind `SmsSender` (`SMS_PROVIDER=console` logs the OTP); swap in MSG91/Twilio later. Invalid input
+returns **422** with zod field errors.
+
+API tests: `pnpm --filter @mobile-planet/api test` (unit, no DB). Full auth flow:
+`MONGOMS_SYSTEM_BINARY=$(which mongod) pnpm --filter @mobile-planet/api test:integration`.
 
 ## Quality gates
 

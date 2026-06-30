@@ -4,7 +4,10 @@ packages:
 
 # Trusted native build scripts (esbuild → tsx/tsup/vitest, sharp → next/image,
 # unrs-resolver → eslint import resolver). Approved so postinstall can run.
+# mongodb-memory-server: skip its install-time binary predownload; it fetches
+# the mongod binary lazily on first integration-test run (and is cached in CI).
 allowBuilds:
   esbuild: true
+  mongodb-memory-server: false
   sharp: true
   unrs-resolver: true

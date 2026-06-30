@@ -1,20 +1,49 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
+import { ZodError } from 'zod';
+import jwt from 'jsonwebtoken';
+import { ApiError } from '../utils/errors';
+import { env } from '../config/env';
 
 /** 404 for unmatched routes. */
 export const notFound: RequestHandler = (_req, res) => {
-  res.status(404).json({
-    error: { code: 'NOT_FOUND', message: 'Resource not found' },
-  });
+  res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Resource not found' } });
 };
 
 /** Centralised error handler — keeps a consistent ApiError shape. */
 export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
-  const message = err instanceof Error ? err.message : 'Internal server error';
-  // Avoid leaking internals to clients; full error is logged by pino-http.
-  res.status(500).json({
-    error: {
-      code: 'INTERNAL_ERROR',
-      message: process.env.NODE_ENV === 'production' ? 'Internal server error' : message,
-    },
-  });
+  // Validation errors thrown from services → 422 with zod messages.
+  if (err instanceof ZodError) {
+    res
+      .status(422)
+      .json({ error: { code: 'VALIDATION_ERROR', message: 'Invalid input', details: err.flatten() } });
+    return;
+  }
+
+  if (err instanceof ApiError) {
+    res.status(err.statusCode).json({
+      error: {
+        code: err.code,
+        message: err.message,
+        ...(err.details !== undefined ? { details: err.details } : {}),
+      },
+    });
+    return;
+  }
+
+  // Bad/expired JWT (covers TokenExpiredError, which extends JsonWebTokenError).
+  if (err instanceof jwt.JsonWebTokenError) {
+    res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Invalid or expired token' } });
+    return;
+  }
+
+  if (env.NODE_ENV !== 'test') {
+    console.error(err);
+  }
+  const message =
+    env.NODE_ENV === 'production'
+      ? 'Internal server error'
+      : err instanceof Error
+        ? err.message
+        : 'Internal server error';
+  res.status(500).json({ error: { code: 'INTERNAL_ERROR', message } });
 };

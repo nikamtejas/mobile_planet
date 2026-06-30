@@ -119,3 +119,52 @@ export const apiErrorSchema = z.object({
   }),
 });
 export type ApiError = z.infer<typeof apiErrorSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Auth + RBAC                                                        */
+/* ------------------------------------------------------------------ */
+
+export const roleSchema = z.enum(['customer', 'staff', 'admin']);
+export type Role = z.infer<typeof roleSchema>;
+export const ROLES = roleSchema.options;
+
+/** Indian mobile: 10 digits starting 6-9, optionally +91 / 91 prefixed. */
+export const indianMobileSchema = z
+  .string()
+  .trim()
+  .regex(/^(\+?91)?[6-9]\d{9}$/, 'Enter a valid Indian mobile number');
+
+export const otpRequestSchema = z.object({ mobile: indianMobileSchema });
+export type OtpRequest = z.infer<typeof otpRequestSchema>;
+
+export const otpVerifySchema = z.object({
+  mobile: indianMobileSchema,
+  code: z.string().regex(/^\d{4,8}$/, 'OTP must be 4-8 digits'),
+});
+export type OtpVerify = z.infer<typeof otpVerifySchema>;
+
+export const googleLoginSchema = z.object({ idToken: z.string().min(1) });
+export type GoogleLogin = z.infer<typeof googleLoginSchema>;
+
+export const refreshSchema = z.object({ refreshToken: z.string().min(1) });
+export type RefreshRequest = z.infer<typeof refreshSchema>;
+
+/** Safe user representation returned to clients (never includes secrets). */
+export const userDtoSchema = z.object({
+  id: z.string(),
+  name: z.string().optional(),
+  email: z.string().optional(),
+  mobile: z.string().optional(),
+  roles: z.array(roleSchema),
+  avatarUrl: z.string().optional(),
+  emailVerified: z.boolean(),
+  mobileVerified: z.boolean(),
+});
+export type UserDto = z.infer<typeof userDtoSchema>;
+
+export const authTokensSchema = z.object({
+  accessToken: z.string(),
+  refreshToken: z.string(),
+  user: userDtoSchema,
+});
+export type AuthTokens = z.infer<typeof authTokensSchema>;

@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { createApp } from './app';
 import { connectDb, disconnectDb } from './db/mongoose';
 import { env } from './config/env';

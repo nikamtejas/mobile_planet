@@ -28,6 +28,9 @@ export async function SiteHeader() {
           <Link href="/search" className="whitespace-nowrap hover:text-foreground">
             All phones
           </Link>
+          <Link href="/buyback" className="whitespace-nowrap font-medium text-primary hover:text-primary/80">
+            Sell your phone
+          </Link>
           {categories.map((c) => (
             <Link
               key={c.id}

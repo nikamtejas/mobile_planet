@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { GitCompareArrows, Heart, ShoppingCart, User } from 'lucide-react';
+import { GitCompareArrows, Heart, ShieldCheck, ShoppingCart, User } from 'lucide-react';
 import { useStore } from '@/providers/store';
 import { useCart } from '@/providers/cart';
 import { useAuth } from '@/providers/auth';
@@ -38,7 +38,8 @@ function CountLink({
 export function HeaderActions() {
   const { wishlist, compare, hydrated } = useStore();
   const { count } = useCart();
-  const { isAuthed } = useAuth();
+  const { isAuthed, user } = useAuth();
+  const isAdmin = Boolean(user && (user.roles.includes('admin') || user.roles.includes('staff')));
 
   return (
     <div className="flex items-center gap-1">
@@ -58,6 +59,15 @@ export function HeaderActions() {
       >
         <User className="h-5 w-5" aria-hidden />
       </Link>
+      {isAdmin && (
+        <Link
+          href="/admin/buyback"
+          aria-label="Buyback admin"
+          className="inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ShieldCheck className="h-5 w-5" aria-hidden />
+        </Link>
+      )}
       <ThemeToggle />
     </div>
   );

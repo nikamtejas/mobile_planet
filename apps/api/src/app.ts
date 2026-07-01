@@ -11,6 +11,8 @@ import { adminRouter } from './routes/admin.route';
 import { searchRouter } from './routes/search.route';
 import { brandsRouter, categoriesRouter } from './routes/taxonomy.route';
 import { catalogAdminRouter } from './routes/catalog-admin.route';
+import { buybackRouter } from './routes/buyback.route';
+import { buybackAdminRouter } from './routes/buyback-admin.route';
 import { cartRouter } from './routes/cart.route';
 import { addressRouter } from './routes/address.route';
 import { serviceabilityRouter } from './routes/serviceability.route';
@@ -55,6 +57,7 @@ export function createApp() {
   app.use('/health', healthRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/admin/catalog', catalogAdminRouter);
+  app.use('/api/admin/buyback', buybackAdminRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/products', productsRouter);
   app.use('/api/search', searchRouter);
@@ -65,6 +68,7 @@ export function createApp() {
   app.use('/api/serviceability', serviceabilityRouter);
   app.use('/api/orders', orderRouter);
   app.use('/api/payments', paymentRouter);
+  app.use('/api/buyback', buybackRouter);
 
   app.use(notFound);
   app.use(errorHandler);

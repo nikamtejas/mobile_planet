@@ -2,6 +2,15 @@ import type {
   AddressDto,
   AddressInput,
   AuthTokens,
+  BrandDto,
+  BuybackAdminUpdate,
+  BuybackAnswers,
+  BuybackModelDto,
+  BuybackPriceRuleDto,
+  BuybackQuoteDto,
+  BuybackRequestDto,
+  BuybackRequestInput,
+  BuybackVariantDto,
   CartDto,
   CreateOrderInput,
   OrderDto,
@@ -98,5 +107,47 @@ export const orderApi = {
 
 export const serviceabilityApi = (pincode: string) =>
   req<{ data: ServiceabilityDto }>(`/api/serviceability/${pincode}`);
+
+export const brandApi = {
+  list: () => req<{ data: BrandDto[] }>('/api/brands'),
+};
+
+export const buybackApi = {
+  models: (brand: string, q?: string) =>
+    req<{ data: BuybackModelDto[] }>(
+      `/api/buyback/models?brand=${encodeURIComponent(brand)}${q ? `&q=${encodeURIComponent(q)}` : ''}`,
+    ),
+  variants: (model: string) =>
+    req<{ data: BuybackVariantDto[] }>(`/api/buyback/variants?model=${encodeURIComponent(model)}`),
+  quote: (sku: string, answers: BuybackAnswers) =>
+    req<{ data: BuybackQuoteDto }>('/api/buyback/quote', { method: 'POST', body: { sku, answers } }),
+  create: (body: BuybackRequestInput) =>
+    req<{ data: BuybackRequestDto }>('/api/buyback/requests', { method: 'POST', body }),
+  list: () => req<{ data: BuybackRequestDto[] }>('/api/buyback/requests'),
+  applicable: () => req<{ data: BuybackRequestDto[] }>('/api/buyback/requests/applicable'),
+  respond: (id: string, accept: boolean) =>
+    req<{ data: BuybackRequestDto }>(`/api/buyback/requests/${id}/respond`, {
+      method: 'POST',
+      body: { accept },
+    }),
+};
+
+export const buybackAdminApi = {
+  queue: (status?: string) =>
+    req<{ data: BuybackRequestDto[] }>(
+      `/api/admin/buyback/requests${status ? `?status=${status}` : ''}`,
+    ),
+  updateStatus: (id: string, body: BuybackAdminUpdate) =>
+    req<{ data: BuybackRequestDto }>(`/api/admin/buyback/requests/${id}/status`, {
+      method: 'PATCH',
+      body,
+    }),
+  rules: () => req<{ data: BuybackPriceRuleDto[] }>('/api/admin/buyback/price-rules'),
+  updateRule: (id: string, body: Record<string, unknown>) =>
+    req<{ data: BuybackPriceRuleDto }>(`/api/admin/buyback/price-rules/${id}`, {
+      method: 'PATCH',
+      body,
+    }),
+};
 
 export const apiBase = BASE;

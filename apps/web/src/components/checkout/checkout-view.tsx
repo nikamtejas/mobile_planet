@@ -5,11 +5,18 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { useCart } from '@/providers/cart';
-import { addressApi, orderApi } from '@/lib/client-api';
+import { addressApi, buybackApi, orderApi } from '@/lib/client-api';
 import { OrderSummary } from './order-summary';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { AddressDto, AddressInput, PaymentMethod } from '@mobile-planet/types';
+import type {
+  AddressDto,
+  AddressInput,
+  BuybackRequestDto,
+  OrderTotals,
+  PaymentMethod,
+} from '@mobile-planet/types';
 
 interface RazorpayOptions {
   key: string;
@@ -61,6 +68,8 @@ export function CheckoutView() {
   const [form, setForm] = useState<AddressInput>(emptyForm(user?.mobile?.replace('+91', '') ?? ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [buybacks, setBuybacks] = useState<BuybackRequestDto[]>([]);
+  const [selectedBuyback, setSelectedBuyback] = useState('');
 
   useEffect(() => {
     if (hydrated && !isAuthed) router.replace('/login?next=/checkout');
@@ -74,6 +83,7 @@ export function CheckoutView() {
       if (def) setSelected(def.id);
       if (r.data.length === 0) setShowForm(true);
     });
+    void buybackApi.applicable().then((r) => setBuybacks(r.data));
   }, [isAuthed]);
 
   const setField = (k: keyof AddressInput, v: string) => setForm((f) => ({ ...f, [k]: v }));
@@ -102,7 +112,11 @@ export function CheckoutView() {
     setBusy(true);
     setError(null);
     try {
-      const { data: order } = await orderApi.create({ addressId: selected, paymentMethod: method });
+      const { data: order } = await orderApi.create({
+        addressId: selected,
+        paymentMethod: method,
+        ...(selectedBuyback ? { buybackRequestId: selectedBuyback } : {}),
+      });
       // COD, or Razorpay keys not configured → straight to the order page.
       if (method === 'cod' || !order.razorpay?.keyId) {
         await refresh();
@@ -150,6 +164,13 @@ export function CheckoutView() {
 
   const inputCls =
     'h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
+
+  const bbSelected = buybacks.find((b) => b.id === selectedBuyback);
+  const credit = bbSelected ? (bbSelected.revisedQuote?.amount ?? bbSelected.quote.finalQuote) : 0;
+  const cappedCredit = cart ? Math.min(credit, cart.totals.total) : 0;
+  const displayTotals: OrderTotals | null = cart
+    ? { ...cart.totals, buybackAdjustment: cappedCredit, total: cart.totals.total - cappedCredit }
+    : null;
 
   return (
     <main id="main" className="container mx-auto px-4 py-8">
@@ -235,10 +256,59 @@ export function CheckoutView() {
               ))}
             </div>
           </section>
+
+          {buybacks.length > 0 && (
+            <section>
+              <h2 className="mb-3 font-semibold">Trade-in credit</h2>
+              <div className="space-y-2">
+                <label
+                  className={cn(
+                    'flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm',
+                    !selectedBuyback ? 'border-primary bg-primary/5' : 'border-border',
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="bb"
+                    className="cursor-pointer accent-[hsl(var(--primary))]"
+                    checked={!selectedBuyback}
+                    onChange={() => setSelectedBuyback('')}
+                  />
+                  Don&apos;t apply a trade-in
+                </label>
+                {buybacks.map((b) => {
+                  const amt = b.revisedQuote?.amount ?? b.quote.finalQuote;
+                  return (
+                    <label
+                      key={b.id}
+                      className={cn(
+                        'flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 text-sm',
+                        selectedBuyback === b.id ? 'border-primary bg-primary/5' : 'border-border',
+                      )}
+                    >
+                      <span className="flex items-center gap-3">
+                        <input
+                          type="radio"
+                          name="bb"
+                          className="cursor-pointer accent-[hsl(var(--primary))]"
+                          checked={selectedBuyback === b.id}
+                          onChange={() => setSelectedBuyback(b.id)}
+                        />
+                        {b.device.model} · {b.device.variant}
+                      </span>
+                      <span className="font-semibold text-primary tabular-nums">
+                        - {formatInr(amt)}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+          )}
         </div>
 
         <div className="space-y-4">
-          {cart && <OrderSummary totals={cart.totals} />}
+          {displayTotals && <OrderSummary totals={displayTotals} />}
           <Button type="button" className="w-full" onClick={placeOrder} disabled={busy}>
             {busy ? 'Placing order…' : method === 'cod' ? 'Place order' : 'Pay & place order'}
           </Button>

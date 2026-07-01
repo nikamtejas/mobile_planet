@@ -9,6 +9,23 @@ import { CategoryModel } from './models/category.model';
 import { ProductModel } from './models/product.model';
 import { ProductVariantModel } from './models/product-variant.model';
 import { CouponModel } from './models/coupon.model';
+import { BuybackPriceRuleModel } from './models/buyback-price-rule.model';
+
+// Standard trade-in deduction schedule (percent of base, or flat paise).
+const BUYBACK_DEDUCTIONS = [
+  { questionKey: 'powersOn', optionValue: 'no', percent: 85 },
+  { questionKey: 'screen', optionValue: 'minor', percent: 8 },
+  { questionKey: 'screen', optionValue: 'cracked', percent: 35 },
+  { questionKey: 'touch', optionValue: 'no', percent: 40 },
+  { questionKey: 'battery', optionValue: '70to85', percent: 5 },
+  { questionKey: 'battery', optionValue: 'lt70', percent: 12 },
+  { questionKey: 'accessories', optionValue: 'no', amount: 50000 },
+  { questionKey: 'billbox', optionValue: 'one', amount: 30000 },
+  { questionKey: 'billbox', optionValue: 'none', amount: 60000 },
+  { questionKey: 'faults', optionValue: 'camera', percent: 8 },
+  { questionKey: 'faults', optionValue: 'speaker', percent: 6 },
+  { questionKey: 'faults', optionValue: 'multiple', percent: 20 },
+];
 
 const coupons = [
   { code: 'WELCOME10', type: 'percent', value: 10, minCartAmount: 0, maxDiscount: 300000, active: true },
@@ -133,6 +150,7 @@ async function seed(): Promise<void> {
   const catBySlug = new Map((await CategoryModel.find().lean()).map((c) => [c.slug, c._id]));
 
   let variantCount = 0;
+  let ruleCount = 0;
   for (const [i, p] of phones.entries()) {
     const set: Record<string, unknown> = {
       title: p.name,
@@ -174,6 +192,25 @@ async function seed(): Promise<void> {
         { upsert: true, runValidators: true },
       );
       variantCount += 1;
+
+      // Buyback price rule for this exact device (base ~55% of current price).
+      await BuybackPriceRuleModel.findOneAndUpdate(
+        { sku },
+        {
+          $set: {
+            sku,
+            productId: product._id,
+            brandId: brandBySlug.get(p.brand),
+            model: p.slug,
+            variant: `${v.ram}GB / ${v.storage}GB · ${v.color}`,
+            basePrice: Math.round(v.price * 100 * 0.55),
+            deductionRules: BUYBACK_DEDUCTIONS,
+            active: true,
+          },
+        },
+        { upsert: true },
+      );
+      ruleCount += 1;
     }
     await recomputeAggregates(product._id);
   }
@@ -192,6 +229,7 @@ async function seed(): Promise<void> {
   console.log(`✓ Brands: ${brands.length}`);
   console.log(`✓ Categories: ${categories.length}`);
   console.log(`✓ Products: ${phones.length} (variants: ${variantCount})`);
+  console.log(`✓ Buyback price rules: ${ruleCount}`);
   console.log(`✓ Coupons: ${coupons.map((c) => c.code).join(', ')}`);
   console.log(`✓ Admin: ${admin?.mobile ?? adminMobile}`);
 

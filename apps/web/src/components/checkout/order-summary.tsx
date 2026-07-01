@@ -34,6 +34,9 @@ export function OrderSummary({ totals }: { totals: OrderTotals }) {
         />
       )}
       <Row label="Shipping" value={totals.shipping === 0 ? 'FREE' : formatInr(totals.shipping)} />
+      {totals.buybackAdjustment > 0 && (
+        <Row label="Trade-in credit" value={`- ${formatInr(totals.buybackAdjustment)}`} accent />
+      )}
       <div className="my-2 border-t border-border" />
       <Row label="Taxable value" value={formatInr(totals.taxableValue)} muted />
       {totals.igst > 0 ? (

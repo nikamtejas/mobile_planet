@@ -19,6 +19,7 @@ import { couponToLike, redeemCoupon, validateCoupon } from './coupon.service';
 import { createRazorpayOrder, publicKeyId } from './razorpay.service';
 import { generateInvoice } from './invoice.service';
 import { notifyOrderConfirmed } from './notification.service';
+import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
 
 function genOrderNo(): string {
   return `MP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -55,10 +56,17 @@ export async function createOrder(
   const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
   const code = input.couponCode ?? cart.couponCode ?? undefined;
   const couponDoc = code ? await validateCoupon(code, subtotal, userId) : null;
+
+  // Optional trade-in credit.
+  const buyback = input.buybackRequestId
+    ? await getApplicableBuyback(userId, input.buybackRequestId)
+    : null;
+
   const totals = computeTotals({
     subtotal,
     coupon: couponDoc ? couponToLike(couponDoc) : null,
     deliveryState: address.state,
+    buybackAdjustment: buyback?.amount ?? 0,
   });
 
   const order = await OrderModel.create({
@@ -90,7 +98,11 @@ export async function createOrder(
     paymentStatus: 'pending',
     status: 'created',
     timeline: [{ status: 'created', at: new Date() }],
+    ...(buyback ? { buybackRequestId: buyback.request._id } : {}),
   });
+
+  // Reserve the trade-in against this order (marks it adjusted).
+  if (buyback) await markBuybackAdjusted(buyback.request, String(order._id));
 
   if (input.paymentMethod === 'cod') {
     order.status = 'confirmed';
@@ -184,6 +196,7 @@ export function toOrderDto(order: OrderDoc, razorpay?: RazorpayHandoff): OrderDt
       subtotal: t.subtotal,
       discount: t.discount ?? 0,
       shipping: t.shipping ?? 0,
+      buybackAdjustment: t.buybackAdjustment ?? 0,
       total: t.total,
       taxableValue: t.taxableValue,
       gst: t.gst,

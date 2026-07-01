@@ -34,6 +34,7 @@ const totalsSchema = new Schema(
     subtotal: { type: Number, required: true },
     discount: { type: Number, default: 0 },
     shipping: { type: Number, default: 0 },
+    buybackAdjustment: { type: Number, default: 0 },
     total: { type: Number, required: true },
     taxableValue: { type: Number, required: true },
     gst: { type: Number, required: true },
@@ -78,6 +79,7 @@ const orderSchema = new Schema(
     razorpayPaymentId: { type: String },
     razorpaySignature: { type: String },
     paidAt: { type: Date },
+    buybackRequestId: { type: Schema.Types.ObjectId, ref: 'BuybackRequest' },
 
     invoicePath: { type: String }, // local file path on disk
     timeline: { type: [timelineSchema], default: [] },

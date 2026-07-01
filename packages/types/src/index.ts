@@ -374,8 +374,9 @@ export interface OrderTotals {
   subtotal: number; // sum of line totals (GST-inclusive)
   discount: number;
   shipping: number;
+  buybackAdjustment: number; // trade-in credit applied at checkout (paise)
   total: number; // payable
-  taxableValue: number; // total ex-GST
+  taxableValue: number; // total ex-GST (on goods, before buyback credit)
   gst: number;
   cgst: number;
   sgst: number;
@@ -475,6 +476,7 @@ export const createOrderSchema = z.object({
   addressId: z.string().min(1),
   paymentMethod: paymentMethodSchema,
   couponCode: z.string().trim().optional(),
+  buybackRequestId: z.string().optional(), // apply a trade-in credit
 });
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 
@@ -516,4 +518,212 @@ export interface OrderDto {
   invoiceUrl?: string;
   razorpay?: RazorpayHandoff;
   createdAt: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Buyback (trade-in) engine                                          */
+/* ------------------------------------------------------------------ */
+
+export interface BuybackOption {
+  value: string;
+  label: string;
+}
+export interface BuybackQuestion {
+  key: string;
+  label: string;
+  options: BuybackOption[];
+}
+
+/** Canonical condition questionnaire — shared by the UI and the quote engine. */
+export const BUYBACK_QUESTIONS: BuybackQuestion[] = [
+  {
+    key: 'powersOn',
+    label: 'Does the phone power on?',
+    options: [
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
+    ],
+  },
+  {
+    key: 'screen',
+    label: 'Screen condition',
+    options: [
+      { value: 'flawless', label: 'Flawless' },
+      { value: 'minor', label: 'Minor scratches' },
+      { value: 'cracked', label: 'Cracked / broken' },
+    ],
+  },
+  {
+    key: 'touch',
+    label: 'Is the touchscreen fully working?',
+    options: [
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
+    ],
+  },
+  {
+    key: 'battery',
+    label: 'Battery health',
+    options: [
+      { value: 'gt85', label: 'Above 85%' },
+      { value: '70to85', label: '70–85%' },
+      { value: 'lt70', label: 'Below 70%' },
+    ],
+  },
+  {
+    key: 'accessories',
+    label: 'Original charger included?',
+    options: [
+      { value: 'yes', label: 'Yes' },
+      { value: 'no', label: 'No' },
+    ],
+  },
+  {
+    key: 'billbox',
+    label: 'Bill & box',
+    options: [
+      { value: 'both', label: 'Both available' },
+      { value: 'one', label: 'One of them' },
+      { value: 'none', label: 'Neither' },
+    ],
+  },
+  {
+    key: 'faults',
+    label: 'Any functional faults?',
+    options: [
+      { value: 'none', label: 'None' },
+      { value: 'camera', label: 'Camera' },
+      { value: 'speaker', label: 'Speaker / mic' },
+      { value: 'multiple', label: 'Multiple issues' },
+    ],
+  },
+];
+
+export const buybackAnswersSchema = z.record(z.string(), z.string());
+export type BuybackAnswers = z.infer<typeof buybackAnswersSchema>;
+
+export const buybackQuoteInputSchema = z.object({
+  sku: z.string().trim().min(1),
+  answers: buybackAnswersSchema,
+});
+export type BuybackQuoteInput = z.infer<typeof buybackQuoteInputSchema>;
+
+export const payoutModeSchema = z.enum(['cash', 'adjust']);
+export type PayoutMode = z.infer<typeof payoutModeSchema>;
+
+export const fulfilmentModeSchema = z.enum(['pickup', 'dropoff']);
+export type FulfilmentMode = z.infer<typeof fulfilmentModeSchema>;
+
+export const buybackRequestInputSchema = z.object({
+  sku: z.string().trim().min(1),
+  answers: buybackAnswersSchema,
+  payout: z.object({ mode: payoutModeSchema }),
+  fulfilment: z.object({
+    mode: fulfilmentModeSchema,
+    slot: z.string().min(1),
+    addressId: z.string().optional(),
+  }),
+});
+export type BuybackRequestInput = z.infer<typeof buybackRequestInputSchema>;
+
+export const buybackStatusSchema = z.enum([
+  'quoted',
+  'scheduled',
+  'inspected',
+  'revised',
+  'accepted',
+  'rejected',
+  'paid',
+  'adjusted',
+  'cancelled',
+]);
+export type BuybackStatus = z.infer<typeof buybackStatusSchema>;
+
+/** Admin status transitions (revised needs a revised amount). */
+export const buybackAdminUpdateSchema = z.object({
+  status: buybackStatusSchema,
+  revisedQuote: z.number().int().nonnegative().optional(),
+  note: z.string().optional(),
+});
+export type BuybackAdminUpdate = z.infer<typeof buybackAdminUpdateSchema>;
+
+export const buybackRespondSchema = z.object({ accept: z.boolean() });
+export type BuybackRespond = z.infer<typeof buybackRespondSchema>;
+
+export interface BuybackDeductionDto {
+  label: string;
+  amount: number; // paise
+}
+export interface BuybackQuoteDto {
+  sku: string;
+  brand: string;
+  model: string;
+  variant: string;
+  base: number;
+  deductions: BuybackDeductionDto[];
+  finalQuote: number;
+  expiresAt: string;
+}
+export interface BuybackRequestDto {
+  id: string;
+  device: { brand: string; model: string; variant: string; sku: string };
+  answers: BuybackAnswers;
+  quote: BuybackQuoteDto;
+  revisedQuote?: { amount: number; note?: string; at: string };
+  fulfilment: { mode: FulfilmentMode; slot: string; address?: AddressDto };
+  payout: { mode: PayoutMode };
+  status: BuybackStatus;
+  appliedToOrderId?: string;
+  timeline: { status: BuybackStatus; at: string; note?: string }[];
+  createdAt: string;
+}
+
+/* device pickers */
+export interface BuybackModelDto {
+  productId: string;
+  model: string;
+  slug: string;
+  brand: string;
+}
+export interface BuybackVariantDto {
+  sku: string;
+  variant: string;
+  base: number;
+}
+
+/* admin price rules */
+export const buybackDeductionRuleSchema = z
+  .object({
+    questionKey: z.string().min(1),
+    optionValue: z.string().min(1),
+    amount: z.number().int().nonnegative().optional(),
+    percent: z.number().nonnegative().max(100).optional(),
+  })
+  .refine((r) => r.amount !== undefined || r.percent !== undefined, {
+    message: 'Provide amount or percent',
+  });
+export type BuybackDeductionRule = z.infer<typeof buybackDeductionRuleSchema>;
+
+export const buybackPriceRuleInputSchema = z.object({
+  sku: z.string().trim().min(1),
+  productId: z.string().min(1),
+  brandId: z.string().min(1),
+  model: z.string().min(1),
+  variant: z.string().min(1),
+  basePrice: z.number().int().nonnegative(),
+  deductionRules: z.array(buybackDeductionRuleSchema).default([]),
+  active: z.boolean().default(true),
+});
+export type BuybackPriceRuleInput = z.infer<typeof buybackPriceRuleInputSchema>;
+export const buybackPriceRuleUpdateSchema = buybackPriceRuleInputSchema.partial();
+
+export interface BuybackPriceRuleDto {
+  id: string;
+  sku: string;
+  brand: string;
+  model: string;
+  variant: string;
+  basePrice: number;
+  deductionRules: BuybackDeductionRule[];
+  active: boolean;
 }

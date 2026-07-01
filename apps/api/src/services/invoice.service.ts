@@ -59,8 +59,11 @@ export async function generateInvoice(order: OrderDoc): Promise<string> {
       doc.text(`CGST (${t.gstRate / 2}%): ${inr(t.cgst)}`);
       doc.text(`SGST (${t.gstRate / 2}%): ${inr(t.sgst)}`);
     }
+    if ((t.buybackAdjustment ?? 0) > 0) {
+      doc.text(`Buyback / trade-in credit: -${inr(t.buybackAdjustment)}`);
+    }
     doc.moveDown(0.5);
-    doc.font('Helvetica-Bold').text(`Total: ${inr(t.total)}`);
+    doc.font('Helvetica-Bold').text(`Net payable: ${inr(t.total)}`);
     doc.font('Helvetica');
     doc.moveDown();
 

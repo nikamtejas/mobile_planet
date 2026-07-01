@@ -45,10 +45,15 @@ const envSchema = z.object({
   SMS_PROVIDER: z.enum(['console', 'msg91', 'twilio']).default('console'),
   GOOGLE_CLIENT_ID: z.string().optional(),
 
-  // Email (verification codes). 'console' logs to the server; 'resend' is a
-  // placeholder until credentials are wired. Dev surfaces the code like SMS.
-  EMAIL_PROVIDER: z.enum(['console', 'resend']).default('console'),
+  // Email (verification codes). 'console' logs to the server; 'smtp' sends via a
+  // real SMTP server (e.g. Gmail with an app password); 'resend' is a placeholder.
+  // Dev surfaces the code in the response only for 'console'.
+  EMAIL_PROVIDER: z.enum(['console', 'resend', 'smtp']).default('console'),
   EMAIL_FROM: z.string().default('Mobile Planet <no-reply@mobileplanet.test>'),
+  EMAIL_USER: z.string().optional(), // SMTP username (e.g. the Gmail address)
+  EMAIL_PASS: z.string().optional(), // SMTP password / Gmail app password
+  EMAIL_HOST: z.string().default('smtp.gmail.com'),
+  EMAIL_PORT: z.coerce.number().int().positive().default(465),
 
   // Cloudinary (media). All three required to enable image upload.
   CLOUDINARY_CLOUD_NAME: z.string().optional(),

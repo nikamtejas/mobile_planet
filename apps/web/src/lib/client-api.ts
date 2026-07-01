@@ -60,6 +60,9 @@ function getCartId(): string {
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
+export function getRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_KEY);
+}
 export function setTokens(access: string, refresh: string): void {
   localStorage.setItem(TOKEN_KEY, access);
   localStorage.setItem(REFRESH_KEY, refresh);
@@ -128,6 +131,8 @@ export const authApi = {
     }),
   verifyOtp: (mobile: string, code: string) =>
     req<AuthTokens>('/api/auth/otp/verify', { method: 'POST', body: { mobile, code } }),
+  refresh: (refreshToken: string) =>
+    req<AuthTokens>('/api/auth/refresh', { method: 'POST', body: { refreshToken } }),
   register: (body: { name: string; email: string; mobile: string; password: string }) =>
     req<AuthTokensWithDev>('/api/auth/register', { method: 'POST', body }),
   login: (identifier: string, password: string) =>
@@ -288,6 +293,14 @@ export const catalogAdminApi = {
     const form = new FormData();
     form.append('file', file);
     return reqForm<{ data: ImportReport }>('/api/admin/catalog/products/import', form);
+  },
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return reqForm<{ data: { url: string; publicId: string; width?: number; height?: number } }>(
+      '/api/admin/catalog/upload',
+      form,
+    );
   },
 };
 

@@ -1,14 +1,18 @@
 import crypto from 'node:crypto';
 import type {
   AddressDto,
+  AdminOrderQuery,
   CreateOrderInput,
   OrderDto,
   OrderStatus,
+  Paginated,
   PaymentMethod,
   PaymentStatus,
   RazorpayHandoff,
+  RefundInput,
 } from '@mobile-planet/types';
 import { ApiError } from '../utils/errors';
+import { buildPaginationMeta, pageSkip } from '../utils/pagination';
 import { OrderModel, type OrderDoc } from '../models/order.model';
 import { AddressModel } from '../models/address.model';
 import { UserModel } from '../models/user.model';
@@ -16,7 +20,7 @@ import { CouponModel } from '../models/coupon.model';
 import { clearCart, getOrCreateCart, resolveLines } from './cart.service';
 import { computeTotals } from './pricing.service';
 import { couponToLike, redeemCoupon, validateCoupon } from './coupon.service';
-import { createRazorpayOrder, publicKeyId } from './razorpay.service';
+import { createRazorpayOrder, publicKeyId, refundPayment } from './razorpay.service';
 import { generateInvoice } from './invoice.service';
 import { notifyOrderConfirmed } from './notification.service';
 import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
@@ -159,7 +163,13 @@ export async function getOrder(userId: string, id: string): Promise<OrderDoc> {
   return order;
 }
 
-export function toOrderDto(order: OrderDoc, razorpay?: RazorpayHandoff): OrderDto {
+interface ToDtoExtras {
+  razorpay?: RazorpayHandoff;
+  customer?: { id: string; name?: string; mobile?: string };
+}
+
+export function toOrderDto(order: OrderDoc, extras: ToDtoExtras = {}): OrderDto {
+  const { razorpay, customer } = extras;
   const a = order.address;
   const address: AddressDto = {
     id: '',
@@ -213,5 +223,137 @@ export function toOrderDto(order: OrderDoc, razorpay?: RazorpayHandoff): OrderDt
     createdAt: (order.createdAt ?? new Date()).toISOString(),
     ...(order.invoicePath ? { invoiceUrl: `/api/orders/${String(order._id)}/invoice` } : {}),
     ...(razorpay ? { razorpay } : {}),
+    ...(order.refundStatus && order.refundStatus !== 'none'
+      ? {
+          refund: {
+            status: order.refundStatus as 'partial' | 'full',
+            amount: order.refundAmount ?? 0,
+            ...(order.refundReason ? { reason: order.refundReason } : {}),
+            ...(order.refundedAt ? { refundedAt: order.refundedAt.toISOString() } : {}),
+          },
+        }
+      : {}),
+    ...(customer ? { customer } : {}),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Admin order management                                             */
+/* ------------------------------------------------------------------ */
+
+/** Paginated, filterable order list for the ops console (all users). */
+export async function adminListOrders(query: AdminOrderQuery): Promise<Paginated<OrderDto>> {
+  const filter: Record<string, unknown> = {};
+  if (query.status) filter.status = query.status;
+  if (query.paymentStatus) filter.paymentStatus = query.paymentStatus;
+  if (query.method) filter.paymentMethod = query.method;
+  if (query.q) filter.orderNo = new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+
+  const [orders, total] = await Promise.all([
+    OrderModel.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(pageSkip(query.page, query.limit))
+      .limit(query.limit),
+    OrderModel.countDocuments(filter),
+  ]);
+
+  // Attach customer snapshots for the listing.
+  const userIds = [...new Set(orders.map((o) => String(o.userId)))];
+  const users = await UserModel.find({ _id: { $in: userIds } })
+    .select('name mobile')
+    .lean();
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+
+  return {
+    data: orders.map((o) => {
+      const u = byId.get(String(o.userId));
+      return toOrderDto(o, {
+        customer: {
+          id: String(o.userId),
+          ...(u?.name ? { name: u.name } : {}),
+          ...(u?.mobile ? { mobile: u.mobile } : {}),
+        },
+      });
+    }),
+    meta: buildPaginationMeta({ page: query.page, limit: query.limit, total }),
+  };
+}
+
+async function adminFindOrder(id: string): Promise<OrderDoc> {
+  const order = await OrderModel.findById(id);
+  if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  return order;
+}
+
+export async function adminGetOrder(id: string): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const u = await UserModel.findById(order.userId).select('name mobile').lean();
+  return toOrderDto(order, {
+    customer: {
+      id: String(order.userId),
+      ...(u?.name ? { name: u.name } : {}),
+      ...(u?.mobile ? { mobile: u.mobile } : {}),
+    },
+  });
+}
+
+const STATUS_ORDER: OrderStatus[] = [
+  'created',
+  'confirmed',
+  'packed',
+  'shipped',
+  'delivered',
+];
+
+/** Advance/adjust an order's fulfilment status (with a timeline entry). */
+export async function adminUpdateStatus(id: string, status: OrderStatus): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  // Guard: no changes once cancelled; forbid moving backwards through fulfilment.
+  if (order.status === 'cancelled' && status !== 'cancelled') {
+    throw new ApiError(409, 'ORDER_CANCELLED', 'Cancelled orders cannot change status');
+  }
+  const fromIdx = STATUS_ORDER.indexOf(order.status as OrderStatus);
+  const toIdx = STATUS_ORDER.indexOf(status);
+  if (fromIdx >= 0 && toIdx >= 0 && toIdx < fromIdx) {
+    throw new ApiError(409, 'INVALID_TRANSITION', `Cannot move from ${order.status} back to ${status}`);
+  }
+  order.status = status;
+  order.timeline.push({ status, at: new Date() });
+  await order.save();
+  return toOrderDto(order);
+}
+
+/** Refund an order: Razorpay refund API for online, manual credit for COD. */
+export async function refundOrder(id: string, input: RefundInput): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  if (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid') {
+    throw new ApiError(409, 'NOT_REFUNDABLE', 'Only paid orders can be refunded');
+  }
+  if (order.refundStatus === 'full') {
+    throw new ApiError(409, 'ALREADY_REFUNDED', 'This order is already fully refunded');
+  }
+
+  const alreadyRefunded = order.refundAmount ?? 0;
+  const maxRefundable = order.totals.total - alreadyRefunded;
+  const amount = input.amount ?? maxRefundable;
+  if (amount <= 0 || amount > maxRefundable) {
+    throw new ApiError(400, 'INVALID_REFUND_AMOUNT', 'Refund amount exceeds refundable balance');
+  }
+
+  // Online orders go through Razorpay; COD refunds are recorded manually.
+  let refundId = `manual_${crypto.randomBytes(6).toString('hex')}`;
+  if (order.paymentMethod === 'razorpay') {
+    const refund = await refundPayment(order.razorpayPaymentId ?? undefined, amount);
+    refundId = refund.id;
+  }
+
+  const totalRefunded = alreadyRefunded + amount;
+  order.refundAmount = totalRefunded;
+  order.refundId = refundId;
+  order.refundedAt = new Date();
+  if (input.reason) order.refundReason = input.reason;
+  order.refundStatus = totalRefunded >= order.totals.total ? 'full' : 'partial';
+  if (order.refundStatus === 'full') order.paymentStatus = 'refunded';
+  await order.save();
+  return toOrderDto(order);
 }

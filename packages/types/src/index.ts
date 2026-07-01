@@ -299,9 +299,14 @@ export type ApiError = z.infer<typeof apiErrorSchema>;
 /* Auth + RBAC                                                        */
 /* ------------------------------------------------------------------ */
 
-export const roleSchema = z.enum(['customer', 'staff', 'admin']);
+export const roleSchema = z.enum(['customer', 'catalog', 'ops', 'admin']);
 export type Role = z.infer<typeof roleSchema>;
 export const ROLES = roleSchema.options;
+
+/** Any non-customer role can enter the admin console. */
+export const STAFF_ROLES: Role[] = ['catalog', 'ops', 'admin'];
+export const isStaff = (roles: readonly Role[]): boolean =>
+  roles.some((r) => STAFF_ROLES.includes(r));
 
 /** Indian mobile: 10 digits starting 6-9, optionally +91 / 91 prefixed. */
 export const indianMobileSchema = z
@@ -324,6 +329,42 @@ export type GoogleLogin = z.infer<typeof googleLoginSchema>;
 export const refreshSchema = z.object({ refreshToken: z.string().min(1) });
 export type RefreshRequest = z.infer<typeof refreshSchema>;
 
+/* ----------------------------- Password auth ----------------------------- */
+
+export const nameSchema = z.string().trim().min(2, 'Enter your name').max(80);
+export const emailSchema = z.string().trim().toLowerCase().email('Enter a valid email');
+
+/** 8–72 chars (bcrypt caps at 72 bytes), with at least one letter and one number. */
+export const passwordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(72, 'Password must be at most 72 characters')
+  .regex(/[A-Za-z]/, 'Password must contain a letter')
+  .regex(/\d/, 'Password must contain a number');
+
+/** Sign up with name + email + Indian mobile + password. Both email and mobile
+ * start unverified; the API sends a code to each channel to confirm ownership. */
+export const registerSchema = z.object({
+  name: nameSchema,
+  email: emailSchema,
+  mobile: indianMobileSchema,
+  password: passwordSchema,
+});
+export type RegisterInput = z.infer<typeof registerSchema>;
+
+/** Log in with either the email or the mobile as the identifier + password. */
+export const passwordLoginSchema = z.object({
+  identifier: z.string().trim().min(1, 'Enter your email or mobile'),
+  password: z.string().min(1, 'Enter your password'),
+});
+export type PasswordLogin = z.infer<typeof passwordLoginSchema>;
+
+/** A 4–8 digit code used to verify an email address or mobile number. */
+export const verifyCodeSchema = z.object({
+  code: z.string().regex(/^\d{4,8}$/, 'Code must be 4-8 digits'),
+});
+export type VerifyCode = z.infer<typeof verifyCodeSchema>;
+
 /** Safe user representation returned to clients (never includes secrets). */
 export const userDtoSchema = z.object({
   id: z.string(),
@@ -343,6 +384,18 @@ export const authTokensSchema = z.object({
   user: userDtoSchema,
 });
 export type AuthTokens = z.infer<typeof authTokensSchema>;
+
+/** Register response = tokens + (dev-only) the codes we "sent", so the console
+ * stubs are testable without a live SMS/email gateway. */
+export type AuthTokensWithDev = AuthTokens & {
+  devEmailCode?: string;
+  devMobileCode?: string;
+};
+
+/** Response of a "send a verification code" call (dev code surfaced by stubs). */
+export interface SendCodeResult {
+  devCode?: string;
+}
 
 /* ------------------------------------------------------------------ */
 /* Cart                                                               */
@@ -468,7 +521,7 @@ export type CouponInput = z.infer<typeof couponInputSchema>;
 export const paymentMethodSchema = z.enum(['cod', 'razorpay']);
 export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
 
-export const paymentStatusSchema = z.enum(['pending', 'paid', 'failed']);
+export const paymentStatusSchema = z.enum(['pending', 'paid', 'failed', 'refunded']);
 export type PaymentStatus = z.infer<typeof paymentStatusSchema>;
 
 export const orderStatusSchema = z.enum([
@@ -514,6 +567,13 @@ export interface RazorpayHandoff {
   currency: 'INR';
 }
 
+export interface OrderRefundDto {
+  status: 'none' | 'partial' | 'full';
+  amount: number; // paise
+  reason?: string;
+  refundedAt?: string;
+}
+
 export interface OrderDto {
   id: string;
   orderNo: string;
@@ -527,6 +587,9 @@ export interface OrderDto {
   invoiceUrl?: string;
   razorpay?: RazorpayHandoff;
   createdAt: string;
+  refund?: OrderRefundDto;
+  /** Populated only on admin listings. */
+  customer?: { id: string; name?: string; mobile?: string };
 }
 
 /* ------------------------------------------------------------------ */
@@ -807,3 +870,131 @@ export const refurbishIntakeSchema = z.object({
   stock: z.number().int().nonnegative().default(1),
 });
 export type RefurbishIntakeInput = z.infer<typeof refurbishIntakeSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Admin console                                                      */
+/* ------------------------------------------------------------------ */
+
+/* ---- Coupons (admin) ---- */
+export interface CouponDto {
+  id: string;
+  code: string;
+  type: CouponType;
+  value: number;
+  minCartAmount: number;
+  maxDiscount?: number;
+  expiresAt?: string;
+  usageLimit?: number;
+  perUserLimit?: number;
+  usedCount: number;
+  active: boolean;
+}
+export const couponUpdateSchema = couponInputSchema.partial();
+
+/* ---- Stores (admin CRUD) ---- */
+export const storeInputSchema = z.object({
+  name: z.string().trim().min(1),
+  address: z.string().trim().min(1),
+  city: z.string().trim().min(1),
+  state: z.string().trim().min(1),
+  pincode: pincodeSchema,
+  lat: z.number(),
+  lng: z.number(),
+  phone: z.string().optional(),
+  hours: z.string().optional(),
+});
+export type StoreInput = z.infer<typeof storeInputSchema>;
+export const storeUpdateSchema = storeInputSchema.partial();
+
+/* ---- CMS: banners + Shop-by-* sections ---- */
+export const bannerInputSchema = z.object({
+  title: z.string().trim().min(1),
+  subtitle: z.string().trim().optional(),
+  imageUrl: z.string().url().optional(),
+  ctaText: z.string().trim().optional(),
+  ctaHref: z.string().trim().optional(),
+  order: z.number().int().default(0),
+  active: z.boolean().default(true),
+});
+export type BannerInput = z.infer<typeof bannerInputSchema>;
+export const bannerUpdateSchema = bannerInputSchema.partial();
+export interface BannerDto {
+  id: string;
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  ctaText?: string;
+  ctaHref?: string;
+  order: number;
+  active: boolean;
+}
+
+export const cmsGroupSchema = z.enum(['price', 'use', 'feature']);
+export type CmsGroup = z.infer<typeof cmsGroupSchema>;
+export const cmsSectionInputSchema = z.object({
+  group: cmsGroupSchema,
+  title: z.string().trim().min(1),
+  subtitle: z.string().trim().optional(),
+  query: z.string().trim().min(1),
+  order: z.number().int().default(0),
+  active: z.boolean().default(true),
+});
+export type CmsSectionInput = z.infer<typeof cmsSectionInputSchema>;
+export const cmsSectionUpdateSchema = cmsSectionInputSchema.partial();
+export interface CmsSectionDto {
+  id: string;
+  group: CmsGroup;
+  title: string;
+  subtitle?: string;
+  query: string;
+  order: number;
+  active: boolean;
+}
+
+/* ---- Orders (admin) ---- */
+export const adminOrderQuerySchema = paginationQuerySchema.extend({
+  status: orderStatusSchema.optional(),
+  paymentStatus: paymentStatusSchema.optional(),
+  method: paymentMethodSchema.optional(),
+  q: z.string().trim().optional(),
+});
+export type AdminOrderQuery = z.infer<typeof adminOrderQuerySchema>;
+
+export const orderStatusUpdateSchema = z.object({ status: orderStatusSchema });
+export type OrderStatusUpdate = z.infer<typeof orderStatusUpdateSchema>;
+
+export const refundInputSchema = z.object({
+  amount: z.number().int().positive().optional(), // paise; default = full
+  reason: z.string().trim().optional(),
+});
+export type RefundInput = z.infer<typeof refundInputSchema>;
+
+/* ---- Users / roles (admin) ---- */
+export interface AdminUserDto {
+  id: string;
+  name?: string;
+  mobile?: string;
+  email?: string;
+  roles: Role[];
+}
+export const setRolesSchema = z.object({ roles: z.array(roleSchema).min(1) });
+export type SetRoles = z.infer<typeof setRolesSchema>;
+
+/* ---- Audit log ---- */
+export interface AuditLogDto {
+  id: string;
+  actor: string;
+  action: string;
+  target?: string;
+  meta?: Record<string, unknown>;
+  at: string;
+}
+
+/* ---- Dashboard ---- */
+export interface DashboardDto {
+  salesByDay: { date: string; orders: number; revenue: number }[];
+  topProducts: { slug: string; title: string; qty: number; revenue: number }[];
+  buyback: { total: number; byStatus: Record<string, number>; value: number };
+  lowStock: { sku: string; title: string; stock: number }[];
+  totals: { orders: number; revenue: number; pendingReviews: number };
+}

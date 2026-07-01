@@ -1,8 +1,15 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import type { UserDto } from '@mobile-planet/types';
+import type { AuthTokens, UserDto } from '@mobile-planet/types';
 import { authApi, cartApi, clearTokens, getToken, setTokens } from '@/lib/client-api';
+
+interface RegisterInput {
+  name: string;
+  email: string;
+  mobile: string;
+  password: string;
+}
 
 interface AuthState {
   user: UserDto | null;
@@ -10,6 +17,12 @@ interface AuthState {
   isAuthed: boolean;
   requestOtp: (mobile: string) => Promise<{ devCode?: string }>;
   login: (mobile: string, code: string) => Promise<void>;
+  register: (input: RegisterInput) => Promise<{ devEmailCode?: string; devMobileCode?: string }>;
+  loginWithPassword: (identifier: string, password: string) => Promise<void>;
+  sendEmailCode: () => Promise<{ devCode?: string }>;
+  verifyEmail: (code: string) => Promise<void>;
+  sendMobileCode: () => Promise<{ devCode?: string }>;
+  verifyMobile: (code: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -33,17 +46,56 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
   }, []);
 
-  const requestOtp = useCallback((mobile: string) => authApi.requestOtp(mobile), []);
-
-  const login = useCallback(async (mobile: string, code: string) => {
-    const tokens = await authApi.verifyOtp(mobile, code);
+  // Persist tokens, fold the guest cart into the user cart, and set the session.
+  const applyTokens = useCallback(async (tokens: AuthTokens) => {
     setTokens(tokens.accessToken, tokens.refreshToken);
     try {
-      await cartApi.merge(); // fold the guest cart into the user cart
+      await cartApi.merge();
     } catch {
       /* non-fatal */
     }
     setUser(tokens.user);
+  }, []);
+
+  const requestOtp = useCallback((mobile: string) => authApi.requestOtp(mobile), []);
+
+  const login = useCallback(
+    async (mobile: string, code: string) => {
+      await applyTokens(await authApi.verifyOtp(mobile, code));
+    },
+    [applyTokens],
+  );
+
+  const loginWithPassword = useCallback(
+    async (identifier: string, password: string) => {
+      await applyTokens(await authApi.login(identifier, password));
+    },
+    [applyTokens],
+  );
+
+  const register = useCallback(
+    async (input: RegisterInput) => {
+      const tokens = await authApi.register(input);
+      await applyTokens(tokens);
+      // Build conditionally: exactOptionalPropertyTypes forbids explicit `undefined`.
+      const devCodes: { devEmailCode?: string; devMobileCode?: string } = {};
+      if (tokens.devEmailCode) devCodes.devEmailCode = tokens.devEmailCode;
+      if (tokens.devMobileCode) devCodes.devMobileCode = tokens.devMobileCode;
+      return devCodes;
+    },
+    [applyTokens],
+  );
+
+  const sendEmailCode = useCallback(() => authApi.sendEmailCode(), []);
+  const verifyEmail = useCallback(async (code: string) => {
+    const { user: u } = await authApi.verifyEmail(code);
+    setUser(u);
+  }, []);
+
+  const sendMobileCode = useCallback(() => authApi.sendMobileCode(), []);
+  const verifyMobile = useCallback(async (code: string) => {
+    const { user: u } = await authApi.verifyMobile(code);
+    setUser(u);
   }, []);
 
   const logout = useCallback(() => {
@@ -53,7 +105,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, hydrated, isAuthed: Boolean(user), requestOtp, login, logout }}
+      value={{
+        user,
+        hydrated,
+        isAuthed: Boolean(user),
+        requestOtp,
+        login,
+        register,
+        loginWithPassword,
+        sendEmailCode,
+        verifyEmail,
+        sendMobileCode,
+        verifyMobile,
+        logout,
+      }}
     >
       {children}
     </AuthContext.Provider>

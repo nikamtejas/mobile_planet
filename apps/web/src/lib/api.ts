@@ -1,6 +1,9 @@
 import type {
+  BannerDto,
   BrandDto,
   CategoryDto,
+  CmsGroup,
+  CmsSectionDto,
   Paginated,
   ProductCardDto,
   ProductDetailDto,
@@ -70,6 +73,16 @@ export async function fetchBrands(revalidate = 3600): Promise<BrandDto[]> {
 
 export async function fetchCategories(revalidate = 3600): Promise<CategoryDto[]> {
   const json = await getJson<{ data: CategoryDto[] }>('/api/categories', revalidate);
+  return json?.data ?? [];
+}
+
+export async function fetchBanners(revalidate = 300): Promise<BannerDto[]> {
+  const json = await getJson<{ data: BannerDto[] }>('/api/cms/banners', revalidate);
+  return json?.data ?? [];
+}
+
+export async function fetchCmsSections(group: CmsGroup, revalidate = 300): Promise<CmsSectionDto[]> {
+  const json = await getJson<{ data: CmsSectionDto[] }>(`/api/cms/sections?group=${group}`, revalidate);
   return json?.data ?? [];
 }
 

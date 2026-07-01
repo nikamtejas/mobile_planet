@@ -6,7 +6,7 @@ import { validateBody } from '../middleware/validate';
 import * as reviews from '../services/review.service';
 
 export const reviewsAdminRouter = Router();
-reviewsAdminRouter.use(requireAuth, requireRole('admin', 'staff'));
+reviewsAdminRouter.use(requireAuth, requireRole('admin', 'catalog'));
 
 reviewsAdminRouter.get('/', async (req, res, next) => {
   try {

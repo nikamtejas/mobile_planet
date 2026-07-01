@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { GitCompareArrows, Heart, ShieldCheck, ShoppingCart, User } from 'lucide-react';
+import { isStaff } from '@mobile-planet/types';
 import { useStore } from '@/providers/store';
 import { useCart } from '@/providers/cart';
 import { useAuth } from '@/providers/auth';
@@ -39,7 +40,7 @@ export function HeaderActions() {
   const { wishlist, compare, hydrated } = useStore();
   const { count } = useCart();
   const { isAuthed, user } = useAuth();
-  const isAdmin = Boolean(user && (user.roles.includes('admin') || user.roles.includes('staff')));
+  const isAdmin = Boolean(user && (isStaff(user.roles)));
 
   return (
     <div className="flex items-center gap-1">
@@ -53,7 +54,7 @@ export function HeaderActions() {
         <ShoppingCart className="h-5 w-5" aria-hidden />
       </CountLink>
       <Link
-        href={isAuthed ? '/account/orders' : '/login'}
+        href={isAuthed ? '/account' : '/login'}
         aria-label={isAuthed ? 'Your account' : 'Log in'}
         className="inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -61,8 +62,8 @@ export function HeaderActions() {
       </Link>
       {isAdmin && (
         <Link
-          href="/admin/buyback"
-          aria-label="Buyback admin"
+          href="/admin"
+          aria-label="Admin console"
           className="inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ShieldCheck className="h-5 w-5" aria-hidden />

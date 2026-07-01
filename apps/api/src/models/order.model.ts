@@ -68,7 +68,11 @@ const orderSchema = new Schema(
     totals: { type: totalsSchema, required: true },
 
     paymentMethod: { type: String, enum: ['cod', 'razorpay'], required: true },
-    paymentStatus: { type: String, enum: ['pending', 'paid', 'failed'], default: 'pending' },
+    paymentStatus: {
+      type: String,
+      enum: ['pending', 'paid', 'failed', 'refunded'],
+      default: 'pending',
+    },
     status: {
       type: String,
       enum: ['created', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'],
@@ -80,6 +84,13 @@ const orderSchema = new Schema(
     razorpaySignature: { type: String },
     paidAt: { type: Date },
     buybackRequestId: { type: Schema.Types.ObjectId, ref: 'BuybackRequest' },
+
+    // Refunds (Razorpay refund id, or manual for COD). Amount in paise.
+    refundStatus: { type: String, enum: ['none', 'partial', 'full'], default: 'none' },
+    refundId: { type: String },
+    refundAmount: { type: Number, default: 0 },
+    refundReason: { type: String },
+    refundedAt: { type: Date },
 
     invoicePath: { type: String }, // local file path on disk
     timeline: { type: [timelineSchema], default: [] },

@@ -1,8 +1,14 @@
 import type {
   AddressDto,
   AddressInput,
+  AdminUserDto,
+  AuditLogDto,
   AuthTokens,
+  AuthTokensWithDev,
+  BannerDto,
+  BannerInput,
   BrandDto,
+  BrandInput,
   BuybackAdminUpdate,
   BuybackAnswers,
   BuybackModelDto,
@@ -12,14 +18,29 @@ import type {
   BuybackRequestInput,
   BuybackVariantDto,
   CartDto,
+  CategoryDto,
+  CategoryInput,
+  CmsSectionDto,
+  CmsSectionInput,
+  CouponDto,
+  CouponInput,
   CreateOrderInput,
+  DashboardDto,
+  ImportReport,
   OrderDto,
+  Paginated,
+  ProductCardDto,
+  ProductDetailDto,
+  ProductInput,
+  Role,
   ReviewDto,
   ReviewEligibilityDto,
   ReviewInput,
   ServiceabilityDto,
+  StoreInput,
   StoreLocationDto,
   UserDto,
+  VariantInput,
 } from '@mobile-planet/types';
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000';
@@ -48,6 +69,21 @@ export function clearTokens(): void {
   localStorage.removeItem(REFRESH_KEY);
 }
 
+/** Build a human-readable error from an API error body, including zod field errors. */
+function apiErrorMessage(json: unknown, fallback: string): string {
+  const err = (json as { error?: { message?: string; details?: unknown } } | null)?.error;
+  if (!err) return fallback;
+  const details = err.details as { fieldErrors?: Record<string, string[]> } | undefined;
+  const fieldErrors = details?.fieldErrors;
+  if (fieldErrors) {
+    const parts = Object.entries(fieldErrors)
+      .filter(([, msgs]) => Array.isArray(msgs) && msgs.length > 0)
+      .map(([field, msgs]) => `${field}: ${msgs[0]}`);
+    if (parts.length > 0) return parts.join('; ');
+  }
+  return err.message ?? fallback;
+}
+
 async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; auth?: boolean } = {},
@@ -67,9 +103,7 @@ async function req<T>(
   const text = await res.text();
   const json: unknown = text ? JSON.parse(text) : null;
   if (!res.ok) {
-    const message =
-      (json as { error?: { message?: string } } | null)?.error?.message ?? 'Request failed';
-    throw new Error(message);
+    throw new Error(apiErrorMessage(json, 'Request failed'));
   }
   return json as T;
 }
@@ -94,6 +128,16 @@ export const authApi = {
     }),
   verifyOtp: (mobile: string, code: string) =>
     req<AuthTokens>('/api/auth/otp/verify', { method: 'POST', body: { mobile, code } }),
+  register: (body: { name: string; email: string; mobile: string; password: string }) =>
+    req<AuthTokensWithDev>('/api/auth/register', { method: 'POST', body }),
+  login: (identifier: string, password: string) =>
+    req<AuthTokens>('/api/auth/login', { method: 'POST', body: { identifier, password } }),
+  sendEmailCode: () => req<{ email: string; devCode?: string }>('/api/auth/email/send', { method: 'POST' }),
+  verifyEmail: (code: string) =>
+    req<{ user: UserDto }>('/api/auth/email/verify', { method: 'POST', body: { code } }),
+  sendMobileCode: () => req<{ mobile: string; devCode?: string }>('/api/auth/mobile/send', { method: 'POST' }),
+  verifyMobile: (code: string) =>
+    req<{ user: UserDto }>('/api/auth/mobile/verify', { method: 'POST', body: { code } }),
   me: () => req<{ user: UserDto }>('/api/auth/me'),
 };
 
@@ -182,5 +226,132 @@ export const storeApi = (q?: string) =>
 
 export const newsletterApi = (email: string) =>
   req<{ ok: boolean }>('/api/newsletter/subscribe', { method: 'POST', body: { email } });
+
+/* ------------------------------------------------------------------ */
+/* Admin console                                                      */
+/* ------------------------------------------------------------------ */
+
+/** Multipart upload (CSV import, media) — sends the auth header but lets the
+ *  browser set the multipart boundary. */
+async function reqForm<T>(path: string, form: FormData): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(`${BASE}${path}`, { method: 'POST', headers, body: form });
+  const text = await res.text();
+  const json: unknown = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new Error(apiErrorMessage(json, 'Upload failed'));
+  }
+  return json as T;
+}
+
+const qs = (params: Record<string, string | number | undefined>): string => {
+  const usp = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== '') usp.set(k, String(v));
+  }
+  const s = usp.toString();
+  return s ? `?${s}` : '';
+};
+
+export const catalogAdminApi = {
+  // Products + variants are read through the public catalog and mutated via admin routes.
+  listProducts: (query = '') =>
+    req<Paginated<ProductCardDto>>(`/api/products${query ? `?${query}` : ''}`),
+  getProduct: (slug: string) => req<{ data: ProductDetailDto }>(`/api/products/${slug}`),
+  createProduct: (body: Partial<ProductInput>) =>
+    req<{ data: { id: string; slug: string } }>('/api/admin/catalog/products', {
+      method: 'POST',
+      body,
+    }),
+  updateProduct: (id: string, body: Partial<ProductInput>) =>
+    req<{ data: unknown }>(`/api/admin/catalog/products/${id}`, { method: 'PATCH', body }),
+  deleteProduct: (id: string) =>
+    req<void>(`/api/admin/catalog/products/${id}`, { method: 'DELETE' }),
+  createVariant: (productId: string, body: Partial<VariantInput>) =>
+    req<{ data: unknown }>(`/api/admin/catalog/products/${productId}/variants`, {
+      method: 'POST',
+      body,
+    }),
+  updateVariant: (id: string, body: Partial<VariantInput>) =>
+    req<{ data: unknown }>(`/api/admin/catalog/variants/${id}`, { method: 'PATCH', body }),
+  deleteVariant: (id: string) =>
+    req<void>(`/api/admin/catalog/variants/${id}`, { method: 'DELETE' }),
+  listBrands: () => req<{ data: BrandDto[] }>('/api/admin/catalog/brands'),
+  createBrand: (body: BrandInput) =>
+    req<{ data: BrandDto }>('/api/admin/catalog/brands', { method: 'POST', body }),
+  listCategories: () => req<{ data: CategoryDto[] }>('/api/admin/catalog/categories'),
+  createCategory: (body: CategoryInput) =>
+    req<{ data: CategoryDto }>('/api/admin/catalog/categories', { method: 'POST', body }),
+  importCsv: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return reqForm<{ data: ImportReport }>('/api/admin/catalog/products/import', form);
+  },
+};
+
+export const ordersAdminApi = {
+  list: (params: { page?: number; status?: string; paymentStatus?: string; method?: string; q?: string } = {}) =>
+    req<Paginated<OrderDto>>(`/api/admin/orders${qs(params)}`),
+  get: (id: string) => req<{ data: OrderDto }>(`/api/admin/orders/${id}`),
+  updateStatus: (id: string, status: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/status`, { method: 'PATCH', body: { status } }),
+  refund: (id: string, body: { amount?: number; reason?: string }) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/refund`, { method: 'POST', body }),
+  invoiceUrl: (id: string) => `${BASE}/api/admin/orders/${id}/invoice`,
+};
+
+export const couponsAdminApi = {
+  list: () => req<{ data: CouponDto[] }>('/api/admin/coupons'),
+  create: (body: CouponInput) =>
+    req<{ data: CouponDto }>('/api/admin/coupons', { method: 'POST', body }),
+  update: (id: string, body: Partial<CouponInput>) =>
+    req<{ data: CouponDto }>(`/api/admin/coupons/${id}`, { method: 'PATCH', body }),
+  remove: (id: string) => req<void>(`/api/admin/coupons/${id}`, { method: 'DELETE' }),
+};
+
+export const storesAdminApi = {
+  list: (q?: string) =>
+    req<{ data: StoreLocationDto[] }>(`/api/admin/stores${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  create: (body: StoreInput) =>
+    req<{ data: StoreLocationDto }>('/api/admin/stores', { method: 'POST', body }),
+  update: (id: string, body: Partial<StoreInput>) =>
+    req<{ data: StoreLocationDto }>(`/api/admin/stores/${id}`, { method: 'PATCH', body }),
+  remove: (id: string) => req<void>(`/api/admin/stores/${id}`, { method: 'DELETE' }),
+};
+
+export const cmsAdminApi = {
+  listBanners: () => req<{ data: BannerDto[] }>('/api/admin/cms/banners'),
+  createBanner: (body: BannerInput) =>
+    req<{ data: BannerDto }>('/api/admin/cms/banners', { method: 'POST', body }),
+  updateBanner: (id: string, body: Partial<BannerInput>) =>
+    req<{ data: BannerDto }>(`/api/admin/cms/banners/${id}`, { method: 'PATCH', body }),
+  removeBanner: (id: string) => req<void>(`/api/admin/cms/banners/${id}`, { method: 'DELETE' }),
+  listSections: () => req<{ data: CmsSectionDto[] }>('/api/admin/cms/sections'),
+  createSection: (body: CmsSectionInput) =>
+    req<{ data: CmsSectionDto }>('/api/admin/cms/sections', { method: 'POST', body }),
+  updateSection: (id: string, body: Partial<CmsSectionInput>) =>
+    req<{ data: CmsSectionDto }>(`/api/admin/cms/sections/${id}`, { method: 'PATCH', body }),
+  removeSection: (id: string) => req<void>(`/api/admin/cms/sections/${id}`, { method: 'DELETE' }),
+};
+
+export const dashboardApi = {
+  get: () => req<{ data: DashboardDto }>('/api/admin/dashboard'),
+};
+
+export const auditApi = {
+  list: (limit = 100) => req<{ data: AuditLogDto[] }>(`/api/admin/audit?limit=${limit}`),
+};
+
+export const usersAdminApi = {
+  list: (q?: string) =>
+    req<{ data: AdminUserDto[] }>(`/api/admin/users${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  setRoles: (id: string, roles: Role[]) =>
+    req<{ data: AdminUserDto }>(`/api/admin/users/${id}/roles`, {
+      method: 'PATCH',
+      body: { roles },
+    }),
+};
 
 export const apiBase = BASE;

@@ -14,6 +14,14 @@ import { catalogAdminRouter } from './routes/catalog-admin.route';
 import { buybackRouter } from './routes/buyback.route';
 import { buybackAdminRouter } from './routes/buyback-admin.route';
 import { reviewsAdminRouter } from './routes/reviews-admin.route';
+import { ordersAdminRouter } from './routes/orders-admin.route';
+import { couponsAdminRouter } from './routes/coupons-admin.route';
+import { storesAdminRouter } from './routes/stores-admin.route';
+import { cmsAdminRouter } from './routes/cms-admin.route';
+import { dashboardRouter } from './routes/dashboard.route';
+import { auditRouter } from './routes/audit.route';
+import { usersAdminRouter } from './routes/users-admin.route';
+import { cmsRouter } from './routes/cms.route';
 import { storeRouter } from './routes/store.route';
 import { newsletterRouter } from './routes/newsletter.route';
 import { cartRouter } from './routes/cart.route';
@@ -31,7 +39,12 @@ export function createApp() {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CORS_ORIGIN,
+      // Allow the configured origins; also allow same-origin/no-origin requests
+      // (curl, server-to-server, mobile webviews) which send no Origin header.
+      origin: (origin, cb) => {
+        if (!origin || env.CORS_ORIGIN.includes(origin)) return cb(null, true);
+        cb(new Error(`Origin ${origin} not allowed by CORS`));
+      },
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Cart-Id'],
       exposedHeaders: ['X-Cart-Id'],
     }),
@@ -62,6 +75,13 @@ export function createApp() {
   app.use('/api/admin/catalog', catalogAdminRouter);
   app.use('/api/admin/buyback', buybackAdminRouter);
   app.use('/api/admin/reviews', reviewsAdminRouter);
+  app.use('/api/admin/orders', ordersAdminRouter);
+  app.use('/api/admin/coupons', couponsAdminRouter);
+  app.use('/api/admin/stores', storesAdminRouter);
+  app.use('/api/admin/cms', cmsAdminRouter);
+  app.use('/api/admin/dashboard', dashboardRouter);
+  app.use('/api/admin/audit', auditRouter);
+  app.use('/api/admin/users', usersAdminRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/products', productsRouter);
   app.use('/api/search', searchRouter);
@@ -74,6 +94,7 @@ export function createApp() {
   app.use('/api/payments', paymentRouter);
   app.use('/api/buyback', buybackRouter);
   app.use('/api/stores', storeRouter);
+  app.use('/api/cms', cmsRouter);
   app.use('/api/newsletter', newsletterRouter);
 
   app.use(notFound);

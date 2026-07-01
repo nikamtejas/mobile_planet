@@ -6,6 +6,7 @@ const userSchema = new Schema(
     name: { type: String, trim: true },
     email: { type: String, lowercase: true, trim: true },
     mobile: { type: String, trim: true }, // E.164 (+91XXXXXXXXXX)
+    passwordHash: { type: String }, // bcrypt; absent for OTP-/Google-only accounts
     roles: { type: [String], enum: [...ROLES], default: ['customer'] },
     googleId: { type: String },
     avatarUrl: { type: String },

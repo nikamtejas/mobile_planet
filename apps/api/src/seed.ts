@@ -11,6 +11,8 @@ import { ProductVariantModel } from './models/product-variant.model';
 import { CouponModel } from './models/coupon.model';
 import { BuybackPriceRuleModel } from './models/buyback-price-rule.model';
 import { StoreLocationModel } from './models/store-location.model';
+import { BannerModel } from './models/banner.model';
+import { CmsSectionModel } from './models/cms-section.model';
 import { buildRefurbChecklist } from './services/refurb-checklist';
 
 const stores = [
@@ -40,6 +42,47 @@ const coupons = [
   { code: 'WELCOME10', type: 'percent', value: 10, minCartAmount: 0, maxDiscount: 300000, active: true },
   { code: 'SAVE5', type: 'percent', value: 5, minCartAmount: 0, active: true },
   { code: 'FLAT2000', type: 'flat', value: 200000, minCartAmount: 3000000, active: true },
+];
+
+// Home hero banners (editable from the admin CMS).
+const banners = [
+  {
+    title: 'New iPhone 15 — now with a real trade-in',
+    subtitle: 'Instant buyback quote, adjusted right at checkout.',
+    imageUrl: 'https://images.unsplash.com/photo-1695048133142-1a20484d2569?auto=format&fit=crop&w=1600&q=70',
+    ctaText: 'Shop flagships',
+    ctaHref: '/search?category=flagship',
+    order: 0,
+    active: true,
+  },
+  {
+    title: 'Certified refurbished, 40-point checked',
+    subtitle: 'Up to 45% off with warranty you can trust.',
+    imageUrl: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=1600&q=70',
+    ctaText: 'Explore refurbished',
+    ctaHref: '/search?condition=refurbished',
+    order: 1,
+    active: true,
+  },
+];
+
+// "Shop by" home sections — the single source of truth, editable in the CMS.
+const cmsSections = [
+  // price
+  { group: 'price', title: 'Under ₹15,000', query: 'category=budget&sort=price_asc', order: 0, active: true },
+  { group: 'price', title: '₹15,000 – ₹30,000', query: 'category=mid-range&sort=price_asc', order: 1, active: true },
+  { group: 'price', title: '₹30,000 – ₹60,000', query: 'category=premium&sort=price_asc', order: 2, active: true },
+  { group: 'price', title: 'Flagships ₹60,000+', query: 'category=flagship&sort=price_desc', order: 3, active: true },
+  // use
+  { group: 'use', title: 'Gaming', subtitle: '12GB+ RAM', query: 'ramGb=12&sort=rating', order: 0, active: true },
+  { group: 'use', title: 'Camera & content', subtitle: 'Premium picks', query: 'category=premium&sort=rating', order: 1, active: true },
+  { group: 'use', title: 'Everyday value', subtitle: 'Best all-rounders', query: 'category=mid-range&sort=discount', order: 2, active: true },
+  { group: 'use', title: 'First 5G phone', subtitle: 'Budget 5G', query: 'category=budget&is5g=true&sort=price_asc', order: 3, active: true },
+  // feature
+  { group: 'feature', title: '5G ready', query: 'is5g=true&sort=price_asc', order: 0, active: true },
+  { group: 'feature', title: 'Certified refurbished', query: 'condition=refurbished&sort=discount', order: 1, active: true },
+  { group: 'feature', title: 'Biggest discounts', query: 'sort=discount', order: 2, active: true },
+  { group: 'feature', title: 'Top rated', query: 'sort=rating', order: 3, active: true },
 ];
 
 const brands = [
@@ -228,11 +271,33 @@ async function seed(): Promise<void> {
   for (const s of stores) {
     await StoreLocationModel.findOneAndUpdate({ name: s.name }, { $set: s }, { upsert: true });
   }
+  for (const b of banners) {
+    await BannerModel.findOneAndUpdate({ title: b.title }, { $set: b }, { upsert: true });
+  }
+  for (const s of cmsSections) {
+    await CmsSectionModel.findOneAndUpdate(
+      { group: s.group, title: s.title },
+      { $set: s },
+      { upsert: true },
+    );
+  }
 
   const adminMobile = normalizeMobile(env.SEED_ADMIN_MOBILE);
   const admin = await UserModel.findOneAndUpdate(
     { mobile: adminMobile },
     { $set: { name: 'Mobile Planet Admin', roles: ['admin', 'customer'], mobileVerified: true } },
+    { upsert: true, new: true },
+  );
+
+  // Two scoped staff accounts to demo the RBAC boundary.
+  const catalogUser = await UserModel.findOneAndUpdate(
+    { mobile: normalizeMobile('+919999900001') },
+    { $set: { name: 'Catalog Manager', roles: ['catalog', 'customer'], mobileVerified: true } },
+    { upsert: true, new: true },
+  );
+  const opsUser = await UserModel.findOneAndUpdate(
+    { mobile: normalizeMobile('+919999900002') },
+    { $set: { name: 'Ops Manager', roles: ['ops', 'customer'], mobileVerified: true } },
     { upsert: true, new: true },
   );
 
@@ -242,7 +307,11 @@ async function seed(): Promise<void> {
   console.log(`✓ Buyback price rules: ${ruleCount}`);
   console.log(`✓ Coupons: ${coupons.map((c) => c.code).join(', ')}`);
   console.log(`✓ Stores: ${stores.length}`);
+  console.log(`✓ Banners: ${banners.length}`);
+  console.log(`✓ CMS sections: ${cmsSections.length}`);
   console.log(`✓ Admin: ${admin?.mobile ?? adminMobile}`);
+  console.log(`✓ Catalog user: ${catalogUser?.mobile ?? '+919999900001'} (roles: catalog)`);
+  console.log(`✓ Ops user: ${opsUser?.mobile ?? '+919999900002'} (roles: ops)`);
 
   await disconnectDb();
 }

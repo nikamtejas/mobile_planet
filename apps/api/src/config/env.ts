@@ -14,7 +14,18 @@ const envSchema = z.object({
     .refine((v) => v.startsWith('mongodb://') || v.startsWith('mongodb+srv://'), {
       message: 'MONGODB_URI must start with mongodb:// or mongodb+srv://',
     }),
-  CORS_ORIGIN: z.string().url().default('http://localhost:3000'),
+  // Comma-separated list of allowed browser origins. Defaults cover the common
+  // local dev origins so a Next port/host drift (3000↔3001, localhost↔127.0.0.1)
+  // doesn't silently break fetches with a CORS error.
+  CORS_ORIGIN: z
+    .string()
+    .default('http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    ),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
 
@@ -33,6 +44,11 @@ const envSchema = z.object({
   // SMS + OAuth
   SMS_PROVIDER: z.enum(['console', 'msg91', 'twilio']).default('console'),
   GOOGLE_CLIENT_ID: z.string().optional(),
+
+  // Email (verification codes). 'console' logs to the server; 'resend' is a
+  // placeholder until credentials are wired. Dev surfaces the code like SMS.
+  EMAIL_PROVIDER: z.enum(['console', 'resend']).default('console'),
+  EMAIL_FROM: z.string().default('Mobile Planet <no-reply@mobileplanet.test>'),
 
   // Cloudinary (media). All three required to enable image upload.
   CLOUDINARY_CLOUD_NAME: z.string().optional(),

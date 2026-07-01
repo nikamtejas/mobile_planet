@@ -1,9 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useAuth } from '@/providers/auth';
 import { buybackAdminApi } from '@/lib/client-api';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -195,10 +192,6 @@ function RuleRow({ rule, onChanged }: { rule: BuybackPriceRuleDto; onChanged: ()
 }
 
 export function BuybackAdminView() {
-  const { user, hydrated } = useAuth();
-  const router = useRouter();
-  const isAdmin = Boolean(user && (user.roles.includes('admin') || user.roles.includes('staff')));
-
   const [tab, setTab] = useState<'queue' | 'rules'>('queue');
   const [filter, setFilter] = useState('');
   const [queue, setQueue] = useState<BuybackRequestDto[]>([]);
@@ -211,27 +204,15 @@ export function BuybackAdminView() {
   const loadRules = useCallback(() => buybackAdminApi.rules().then((r) => setRules(r.data)), []);
 
   useEffect(() => {
-    if (hydrated && !isAdmin) router.replace('/login?next=/admin/buyback');
-  }, [hydrated, isAdmin, router]);
+    void loadQueue();
+  }, [loadQueue]);
   useEffect(() => {
-    if (isAdmin) void loadQueue();
-  }, [isAdmin, loadQueue]);
-  useEffect(() => {
-    if (isAdmin && tab === 'rules') void loadRules();
-  }, [isAdmin, tab, loadRules]);
-
-  if (!hydrated || !isAdmin) {
-    return <main className="container mx-auto px-4 py-16 text-muted-foreground">Loading…</main>;
-  }
+    if (tab === 'rules') void loadRules();
+  }, [tab, loadRules]);
 
   return (
-    <main id="main" className="container mx-auto max-w-4xl px-4 py-8">
-      <div className="mb-4 flex items-center gap-4">
-        <h1 className="text-2xl font-extrabold">Buyback admin</h1>
-        <Link href="/admin/reviews" className="text-sm text-accent hover:underline">
-          → Review moderation
-        </Link>
-      </div>
+    <div className="max-w-4xl">
+      <h1 className="mb-4 text-2xl font-extrabold">Buyback admin</h1>
       <div className="mb-6 flex gap-2">
         {(['queue', 'rules'] as const).map((t) => (
           <button
@@ -282,6 +263,6 @@ export function BuybackAdminView() {
           ))}
         </ul>
       )}
-    </main>
+    </div>
   );
 }

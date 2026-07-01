@@ -56,6 +56,42 @@ export async function createRazorpayOrder(
   };
 }
 
+export interface RazorpayRefund {
+  id: string;
+  amount: number;
+  status: string;
+  offline: boolean;
+}
+
+/**
+ * Issue a refund against a captured payment (amount in paise; omit for full).
+ * Without keys (or for a test/offline payment id) returns an offline refund so
+ * the admin refund flow stays testable locally.
+ */
+export async function refundPayment(
+  paymentId: string | undefined,
+  amountPaise?: number,
+): Promise<RazorpayRefund> {
+  const rp = getClient();
+  if (!rp || !paymentId || paymentId.startsWith('pay_test_') || paymentId.startsWith('offline')) {
+    return {
+      id: `rfnd_test_${crypto.randomBytes(8).toString('hex')}`,
+      amount: amountPaise ?? 0,
+      status: 'processed',
+      offline: true,
+    };
+  }
+  const refund = await rp.payments.refund(paymentId, {
+    ...(amountPaise ? { amount: amountPaise } : {}),
+  });
+  return {
+    id: refund.id,
+    amount: Number(refund.amount ?? amountPaise ?? 0),
+    status: refund.status ?? 'processed',
+    offline: false,
+  };
+}
+
 /** Verify webhook authenticity: HMAC_SHA256(rawBody, WEBHOOK_SECRET) === X-Razorpay-Signature. */
 export function verifyWebhookSignature(
   rawBody: Buffer | string,

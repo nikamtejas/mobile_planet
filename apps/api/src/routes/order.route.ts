@@ -19,7 +19,7 @@ orderRouter.post('/', validateBody(createOrderSchema), async (_req, res, next) =
   try {
     const body = res.locals.validatedBody as CreateOrderInput;
     const { order, razorpay } = await createOrder(uid(res), body);
-    res.status(201).json({ data: toOrderDto(order, razorpay) });
+    res.status(201).json({ data: toOrderDto(order, razorpay ? { razorpay } : {}) });
   } catch (err) {
     next(err);
   }

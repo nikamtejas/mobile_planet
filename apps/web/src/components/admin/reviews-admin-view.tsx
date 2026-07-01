@@ -1,10 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { Star } from 'lucide-react';
-import { useAuth } from '@/providers/auth';
 import { reviewsAdminApi } from '@/lib/client-api';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -12,10 +9,6 @@ import { cn } from '@/lib/utils';
 import type { ReviewDto } from '@mobile-planet/types';
 
 export function ReviewsAdminView() {
-  const { user, hydrated } = useAuth();
-  const router = useRouter();
-  const isAdmin = Boolean(user && (user.roles.includes('admin') || user.roles.includes('staff')));
-
   const [status, setStatus] = useState('pending');
   const [items, setItems] = useState<ReviewDto[]>([]);
 
@@ -25,29 +18,17 @@ export function ReviewsAdminView() {
   );
 
   useEffect(() => {
-    if (hydrated && !isAdmin) router.replace('/login?next=/admin/reviews');
-  }, [hydrated, isAdmin, router]);
-  useEffect(() => {
-    if (isAdmin) void load();
-  }, [isAdmin, load]);
+    void load();
+  }, [load]);
 
   const moderate = async (id: string, s: 'approved' | 'rejected') => {
     await reviewsAdminApi.moderate(id, s);
     await load();
   };
 
-  if (!hydrated || !isAdmin) {
-    return <main className="container mx-auto px-4 py-16 text-muted-foreground">Loading…</main>;
-  }
-
   return (
-    <main id="main" className="container mx-auto max-w-3xl px-4 py-8">
-      <div className="mb-4 flex items-center gap-4">
-        <h1 className="text-2xl font-extrabold">Review moderation</h1>
-        <Link href="/admin/buyback" className="text-sm text-accent hover:underline">
-          → Buyback admin
-        </Link>
-      </div>
+    <div className="max-w-3xl">
+      <h1 className="mb-4 text-2xl font-extrabold">Review moderation</h1>
 
       <div className="mb-4 flex items-center gap-2 text-sm">
         <span className="text-muted-foreground">Filter</span>
@@ -106,6 +87,6 @@ export function ReviewsAdminView() {
           ))}
         </ul>
       )}
-    </main>
+    </div>
   );
 }

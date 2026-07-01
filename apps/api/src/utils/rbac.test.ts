@@ -7,7 +7,7 @@ describe('hasRequiredRole', () => {
   });
   it('allows when the user has one of the required roles', () => {
     expect(hasRequiredRole(['customer', 'admin'], ['admin'])).toBe(true);
-    expect(hasRequiredRole(['staff'], ['admin', 'staff'])).toBe(true);
+    expect(hasRequiredRole(['ops'], ['admin', 'ops'])).toBe(true);
   });
   it('denies when the user lacks all required roles', () => {
     expect(hasRequiredRole(['customer'], ['admin'])).toBe(false);

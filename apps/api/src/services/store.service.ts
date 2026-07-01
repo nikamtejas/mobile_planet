@@ -1,4 +1,5 @@
-import type { StoreLocationDto } from '@mobile-planet/types';
+import type { StoreInput, StoreLocationDto } from '@mobile-planet/types';
+import { ApiError } from '../utils/errors';
 import { escapeRegex } from '../utils/localize';
 import { StoreLocationModel, type StoreLocationDoc } from '../models/store-location.model';
 
@@ -27,4 +28,24 @@ export async function listStores(q?: string): Promise<StoreLocationDto[]> {
   }
   const stores = (await StoreLocationModel.find(filter).sort({ city: 1 }).lean()) as Lean[];
   return stores.map(toDto);
+}
+
+/* ----------------------------- Admin CRUD ----------------------------- */
+export async function createStore(input: StoreInput): Promise<StoreLocationDto> {
+  const doc = await StoreLocationModel.create(input);
+  return toDto(doc.toObject() as Lean);
+}
+
+export async function updateStore(id: string, input: Partial<StoreInput>): Promise<StoreLocationDto> {
+  const doc = await StoreLocationModel.findByIdAndUpdate(id, input, {
+    new: true,
+    runValidators: true,
+  });
+  if (!doc) throw new ApiError(404, 'STORE_NOT_FOUND', 'Store not found');
+  return toDto(doc.toObject() as Lean);
+}
+
+export async function deleteStore(id: string): Promise<void> {
+  const doc = await StoreLocationModel.findByIdAndDelete(id);
+  if (!doc) throw new ApiError(404, 'STORE_NOT_FOUND', 'Store not found');
 }

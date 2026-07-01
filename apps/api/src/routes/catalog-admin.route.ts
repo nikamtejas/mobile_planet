@@ -19,7 +19,7 @@ import * as catalog from '../services/catalog.service';
 export const catalogAdminRouter = Router();
 
 // Everything here requires an authenticated admin or staff member.
-catalogAdminRouter.use(requireAuth, requireRole('admin', 'staff'));
+catalogAdminRouter.use(requireAuth, requireRole('admin', 'catalog'));
 
 /* ----------------------------- Brands ----------------------------- */
 catalogAdminRouter.get('/brands', async (_req, res, next) => {

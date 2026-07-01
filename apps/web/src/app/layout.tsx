@@ -3,6 +3,8 @@ import type { ReactNode } from 'react';
 import { Noto_Sans } from 'next/font/google';
 import { SITE } from '@/lib/site';
 import { StoreProvider } from '@/providers/store';
+import { AuthProvider } from '@/providers/auth';
+import { CartProvider } from '@/providers/cart';
 import { SiteHeader } from '@/components/layout/site-header';
 import { SiteFooter } from '@/components/layout/site-footer';
 import { CompareBar } from '@/components/compare/compare-bar';
@@ -41,12 +43,16 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: noFlashThemeScript }} />
       </head>
       <body className="min-h-svh bg-background font-sans text-foreground antialiased">
-        <StoreProvider>
-          <SiteHeader />
-          {children}
-          <SiteFooter />
-          <CompareBar />
-        </StoreProvider>
+        <AuthProvider>
+          <CartProvider>
+            <StoreProvider>
+              <SiteHeader />
+              {children}
+              <SiteFooter />
+              <CompareBar />
+            </StoreProvider>
+          </CartProvider>
+        </AuthProvider>
       </body>
     </html>
   );

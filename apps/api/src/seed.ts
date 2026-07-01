@@ -8,6 +8,13 @@ import { BrandModel } from './models/brand.model';
 import { CategoryModel } from './models/category.model';
 import { ProductModel } from './models/product.model';
 import { ProductVariantModel } from './models/product-variant.model';
+import { CouponModel } from './models/coupon.model';
+
+const coupons = [
+  { code: 'WELCOME10', type: 'percent', value: 10, minCartAmount: 0, maxDiscount: 300000, active: true },
+  { code: 'SAVE5', type: 'percent', value: 5, minCartAmount: 0, active: true },
+  { code: 'FLAT2000', type: 'flat', value: 200000, minCartAmount: 3000000, active: true },
+];
 
 const brands = [
   { slug: 'apple', name: 'Apple', country: 'USA' },
@@ -171,6 +178,10 @@ async function seed(): Promise<void> {
     await recomputeAggregates(product._id);
   }
 
+  for (const c of coupons) {
+    await CouponModel.findOneAndUpdate({ code: c.code }, { $set: c }, { upsert: true });
+  }
+
   const adminMobile = normalizeMobile(env.SEED_ADMIN_MOBILE);
   const admin = await UserModel.findOneAndUpdate(
     { mobile: adminMobile },
@@ -181,6 +192,7 @@ async function seed(): Promise<void> {
   console.log(`✓ Brands: ${brands.length}`);
   console.log(`✓ Categories: ${categories.length}`);
   console.log(`✓ Products: ${phones.length} (variants: ${variantCount})`);
+  console.log(`✓ Coupons: ${coupons.map((c) => c.code).join(', ')}`);
   console.log(`✓ Admin: ${admin?.mobile ?? adminMobile}`);
 
   await disconnectDb();

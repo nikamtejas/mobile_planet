@@ -39,6 +39,22 @@ const envSchema = z.object({
   CLOUDINARY_API_KEY: z.string().optional(),
   CLOUDINARY_API_SECRET: z.string().optional(),
 
+  // Razorpay (TEST keys in dev). Order-create needs KEY_ID + KEY_SECRET;
+  // webhook verification needs WEBHOOK_SECRET. All optional — COD works without them.
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+
+  // Tax / fulfilment
+  STORE_STATE: z.string().default('Maharashtra'),
+  GST_RATE: z.coerce.number().nonnegative().default(18), // percent, GST-inclusive pricing
+  FREE_SHIPPING: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((v) => v === 'true'),
+  SHIPPING_FEE: z.coerce.number().int().nonnegative().default(4900), // paise, if not free
+  INVOICE_DIR: z.string().default('invoices'),
+
   // Seed
   SEED_ADMIN_MOBILE: z.string().default('+919999900000'),
 });

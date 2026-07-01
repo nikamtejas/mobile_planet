@@ -3,12 +3,16 @@ import { env } from '../config/env';
 /** Swap-in point for MSG91 / Twilio later — all senders implement this. */
 export interface SmsSender {
   sendOtp(mobile: string, code: string): Promise<void>;
+  sendMessage(mobile: string, message: string): Promise<void>;
 }
 
-/** Dev stub: prints the OTP to the server log so login works without a gateway. */
+/** Dev stub: prints messages to the server log so flows work without a gateway. */
 class ConsoleSmsSender implements SmsSender {
   async sendOtp(mobile: string, code: string): Promise<void> {
     console.log(`[SMS:console] OTP for ${mobile}: ${code}`);
+  }
+  async sendMessage(mobile: string, message: string): Promise<void> {
+    console.log(`[SMS:console] to ${mobile}: ${message}`);
   }
 }
 
@@ -19,6 +23,9 @@ class UnimplementedSmsSender implements SmsSender {
     throw new Error(
       `SMS provider "${this.provider}" is not implemented yet. Use SMS_PROVIDER=console in dev.`,
     );
+  }
+  async sendMessage(): Promise<void> {
+    throw new Error(`SMS provider "${this.provider}" is not implemented yet.`);
   }
 }
 

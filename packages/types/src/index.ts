@@ -334,3 +334,186 @@ export const authTokensSchema = z.object({
   user: userDtoSchema,
 });
 export type AuthTokens = z.infer<typeof authTokensSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Cart                                                               */
+/* ------------------------------------------------------------------ */
+
+export const cartItemInputSchema = z.object({
+  sku: z.string().trim().min(1),
+  qty: z.number().int().positive().max(10),
+});
+export type CartItemInput = z.infer<typeof cartItemInputSchema>;
+
+export const cartQtySchema = z.object({ qty: z.number().int().min(0).max(10) });
+export type CartQty = z.infer<typeof cartQtySchema>;
+
+export const cartMergeSchema = z.object({
+  items: z.array(cartItemInputSchema).default([]),
+});
+export type CartMergeInput = z.infer<typeof cartMergeSchema>;
+
+export interface CartLineDto {
+  sku: string;
+  productSlug: string;
+  title: string;
+  brand: string;
+  color: string;
+  ramGb: number;
+  storageGb: number;
+  unitPrice: number; // paise, GST-inclusive
+  mrp: number;
+  qty: number;
+  lineTotal: number;
+  image?: string;
+  inStock: boolean;
+  maxQty: number;
+}
+
+export interface OrderTotals {
+  subtotal: number; // sum of line totals (GST-inclusive)
+  discount: number;
+  shipping: number;
+  total: number; // payable
+  taxableValue: number; // total ex-GST
+  gst: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+  gstRate: number;
+  couponCode?: string;
+}
+
+export interface CartDto {
+  items: CartLineDto[];
+  totals: OrderTotals;
+  count: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Address + serviceability                                           */
+/* ------------------------------------------------------------------ */
+
+export const pincodeSchema = z.string().regex(/^\d{6}$/, 'Enter a valid 6-digit pincode');
+
+export const addressInputSchema = z.object({
+  name: z.string().trim().min(1),
+  phone: indianMobileSchema,
+  line1: z.string().trim().min(1),
+  line2: z.string().trim().optional(),
+  city: z.string().trim().min(1),
+  state: z.string().trim().min(1),
+  pincode: pincodeSchema,
+  isDefault: z.boolean().optional(),
+});
+export type AddressInput = z.infer<typeof addressInputSchema>;
+export const addressUpdateSchema = addressInputSchema.partial();
+
+export interface AddressDto {
+  id: string;
+  name: string;
+  phone: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  pincode: string;
+  isDefault: boolean;
+}
+
+export interface ServiceabilityDto {
+  pincode: string;
+  serviceable: boolean;
+  etaDays: number;
+  cod: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* Coupons                                                            */
+/* ------------------------------------------------------------------ */
+
+export const couponTypeSchema = z.enum(['percent', 'flat']);
+export type CouponType = z.infer<typeof couponTypeSchema>;
+
+export const couponApplySchema = z.object({ code: z.string().trim().min(1) });
+export type CouponApply = z.infer<typeof couponApplySchema>;
+
+export const couponInputSchema = z.object({
+  code: z.string().trim().min(1),
+  type: couponTypeSchema,
+  value: z.number().int().positive(), // percent (1-100) or flat paise
+  minCartAmount: z.number().int().nonnegative().default(0),
+  maxDiscount: z.number().int().positive().optional(),
+  expiresAt: z.string().datetime().optional(),
+  usageLimit: z.number().int().positive().optional(),
+  perUserLimit: z.number().int().positive().optional(),
+  active: z.boolean().default(true),
+});
+export type CouponInput = z.infer<typeof couponInputSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Orders + checkout                                                  */
+/* ------------------------------------------------------------------ */
+
+export const paymentMethodSchema = z.enum(['cod', 'razorpay']);
+export type PaymentMethod = z.infer<typeof paymentMethodSchema>;
+
+export const paymentStatusSchema = z.enum(['pending', 'paid', 'failed']);
+export type PaymentStatus = z.infer<typeof paymentStatusSchema>;
+
+export const orderStatusSchema = z.enum([
+  'created',
+  'confirmed',
+  'packed',
+  'shipped',
+  'delivered',
+  'cancelled',
+]);
+export type OrderStatus = z.infer<typeof orderStatusSchema>;
+
+export const createOrderSchema = z.object({
+  addressId: z.string().min(1),
+  paymentMethod: paymentMethodSchema,
+  couponCode: z.string().trim().optional(),
+});
+export type CreateOrderInput = z.infer<typeof createOrderSchema>;
+
+export interface OrderItemDto {
+  sku: string;
+  productSlug: string;
+  title: string;
+  brand: string;
+  color: string;
+  ramGb: number;
+  storageGb: number;
+  unitPrice: number;
+  qty: number;
+  lineTotal: number;
+}
+
+export interface OrderTimelineEntry {
+  status: OrderStatus;
+  at: string;
+}
+
+export interface RazorpayHandoff {
+  keyId: string;
+  orderId: string;
+  amount: number; // paise
+  currency: 'INR';
+}
+
+export interface OrderDto {
+  id: string;
+  orderNo: string;
+  status: OrderStatus;
+  paymentMethod: PaymentMethod;
+  paymentStatus: PaymentStatus;
+  items: OrderItemDto[];
+  address: AddressDto;
+  totals: OrderTotals;
+  timeline: OrderTimelineEntry[];
+  invoiceUrl?: string;
+  razorpay?: RazorpayHandoff;
+  createdAt: string;
+}

@@ -1,9 +1,11 @@
 'use client';
 
 import { useState } from 'react';
-import { GitCompareArrows, Heart } from 'lucide-react';
+import Link from 'next/link';
+import { GitCompareArrows, Heart, ShoppingCart } from 'lucide-react';
 import { useStore } from '@/providers/store';
-import { Button } from '@/components/ui/button';
+import { useCart } from '@/providers/cart';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Price } from '@/components/product/price';
 import { cn } from '@/lib/utils';
 import type { ProductCardDto, ProductDetailDto } from '@mobile-planet/types';
@@ -43,9 +45,25 @@ export function VariantSelector({ product }: { product: ProductDetailDto }) {
     variants[0];
 
   const { isWishlisted, toggleWishlist, isCompared, toggleCompare, hydrated } = useStore();
+  const { add } = useCart();
   const card = toCard(product);
   const saved = hydrated && isWishlisted(product.slug);
   const compared = hydrated && isCompared(product.slug);
+
+  const [added, setAdded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleAdd = async () => {
+    if (!active) return;
+    setError(null);
+    try {
+      await add(active.sku, 1);
+      setAdded(true);
+      setTimeout(() => setAdded(false), 2000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not add to cart');
+    }
+  };
 
   const pickColor = (c: string) => {
     setColor(c);
@@ -120,29 +138,46 @@ export function VariantSelector({ product }: { product: ProductDetailDto }) {
         </div>
       )}
 
-      <div className="flex flex-col gap-3 sm:flex-row">
-        <Button
-          type="button"
-          variant="primary"
-          className="flex-1"
-          aria-pressed={saved}
-          onClick={() => toggleWishlist(card)}
-        >
-          <Heart className={cn('h-4 w-4', saved && 'fill-current')} aria-hidden />
-          {saved ? 'Saved to wishlist' : 'Save to wishlist'}
-        </Button>
-        <Button
-          type="button"
-          variant={compared ? 'secondary' : 'outline'}
-          className="flex-1"
-          aria-pressed={compared}
-          onClick={() => toggleCompare(card)}
-        >
-          <GitCompareArrows className="h-4 w-4" aria-hidden />
-          {compared ? 'Added to compare' : 'Compare'}
-        </Button>
+      <div className="flex flex-col gap-3">
+        <div className="flex gap-3">
+          <Button
+            type="button"
+            variant="primary"
+            className="flex-1"
+            disabled={!active || !active.inStock}
+            onClick={handleAdd}
+          >
+            <ShoppingCart className="h-4 w-4" aria-hidden />
+            {added ? 'Added to cart ✓' : 'Add to cart'}
+          </Button>
+          <Link href="/cart" className={cn(buttonVariants({ variant: 'secondary' }))}>
+            Go to cart
+          </Link>
+        </div>
+        <div className="flex gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            className="flex-1"
+            aria-pressed={saved}
+            onClick={() => toggleWishlist(card)}
+          >
+            <Heart className={cn('h-4 w-4', saved && 'fill-destructive text-destructive')} aria-hidden />
+            {saved ? 'Saved' : 'Save'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="flex-1"
+            aria-pressed={compared}
+            onClick={() => toggleCompare(card)}
+          >
+            <GitCompareArrows className="h-4 w-4" aria-hidden />
+            {compared ? 'Comparing' : 'Compare'}
+          </Button>
+        </div>
+        {error && <p className="text-sm text-destructive">{error}</p>}
       </div>
-      <p className="text-xs text-muted-foreground">Cart &amp; checkout arrive in a later milestone.</p>
     </div>
   );
 }

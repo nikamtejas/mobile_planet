@@ -2,11 +2,23 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { GitCompareArrows, Heart } from 'lucide-react';
+import { GitCompareArrows, Heart, ShoppingCart, User } from 'lucide-react';
 import { useStore } from '@/providers/store';
+import { useCart } from '@/providers/cart';
+import { useAuth } from '@/providers/auth';
 import { ThemeToggle } from '@/components/theme-toggle';
 
-function CountLink({ href, label, count, children }: { href: string; label: string; count: number; children: ReactNode }) {
+function CountLink({
+  href,
+  label,
+  count,
+  children,
+}: {
+  href: string;
+  label: string;
+  count: number;
+  children: ReactNode;
+}) {
   return (
     <Link
       href={href}
@@ -25,6 +37,9 @@ function CountLink({ href, label, count, children }: { href: string; label: stri
 
 export function HeaderActions() {
   const { wishlist, compare, hydrated } = useStore();
+  const { count } = useCart();
+  const { isAuthed } = useAuth();
+
   return (
     <div className="flex items-center gap-1">
       <CountLink href="/wishlist" label="Wishlist" count={hydrated ? wishlist.length : 0}>
@@ -33,6 +48,16 @@ export function HeaderActions() {
       <CountLink href="/compare" label="Compare" count={hydrated ? compare.length : 0}>
         <GitCompareArrows className="h-5 w-5" aria-hidden />
       </CountLink>
+      <CountLink href="/cart" label="Cart" count={count}>
+        <ShoppingCart className="h-5 w-5" aria-hidden />
+      </CountLink>
+      <Link
+        href={isAuthed ? '/account/orders' : '/login'}
+        aria-label={isAuthed ? 'Your account' : 'Log in'}
+        className="inline-flex h-10 w-10 items-center justify-center rounded-md text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <User className="h-5 w-5" aria-hidden />
+      </Link>
       <ThemeToggle />
     </div>
   );

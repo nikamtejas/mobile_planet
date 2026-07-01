@@ -11,6 +11,11 @@ import { adminRouter } from './routes/admin.route';
 import { searchRouter } from './routes/search.route';
 import { brandsRouter, categoriesRouter } from './routes/taxonomy.route';
 import { catalogAdminRouter } from './routes/catalog-admin.route';
+import { cartRouter } from './routes/cart.route';
+import { addressRouter } from './routes/address.route';
+import { serviceabilityRouter } from './routes/serviceability.route';
+import { orderRouter } from './routes/order.route';
+import { paymentRouter } from './routes/payment.route';
 import { errorHandler, notFound } from './middleware/error';
 
 /** Build the Express app (no listen) so it can be imported in tests too. */
@@ -19,8 +24,22 @@ export function createApp() {
 
   app.disable('x-powered-by');
   app.use(helmet());
-  app.use(cors({ origin: env.CORS_ORIGIN }));
-  app.use(express.json({ limit: '1mb' }));
+  app.use(
+    cors({
+      origin: env.CORS_ORIGIN,
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Cart-Id'],
+      exposedHeaders: ['X-Cart-Id'],
+    }),
+  );
+  // Capture the raw body so the Razorpay webhook can verify the HMAC signature.
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as unknown as { rawBody?: Buffer }).rawBody = buf;
+      },
+    }),
+  );
   if (env.NODE_ENV !== 'test') {
     app.use(pinoHttp());
   }
@@ -41,6 +60,11 @@ export function createApp() {
   app.use('/api/search', searchRouter);
   app.use('/api/brands', brandsRouter);
   app.use('/api/categories', categoriesRouter);
+  app.use('/api/cart', cartRouter);
+  app.use('/api/addresses', addressRouter);
+  app.use('/api/serviceability', serviceabilityRouter);
+  app.use('/api/orders', orderRouter);
+  app.use('/api/payments', paymentRouter);
 
   app.use(notFound);
   app.use(errorHandler);

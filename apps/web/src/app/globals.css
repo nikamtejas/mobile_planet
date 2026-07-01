@@ -74,8 +74,4 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  /* Devanagari (Marathi) glyphs need more leading than Latin. */
-  :lang(mr) {
-    line-height: 1.7;
-  }
 }

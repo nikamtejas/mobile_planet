@@ -1,41 +1,60 @@
-import { Schema, model } from 'mongoose';
+import { Schema, model, type HydratedDocument, type InferSchemaType } from 'mongoose';
 
-const localizedString = {
-  en: { type: String, required: true },
-  mr: { type: String },
-};
+const imageSchema = new Schema(
+  { url: { type: String, required: true }, alt: String, width: Number, height: Number },
+  { _id: false },
+);
 
-const money = {
-  amount: { type: Number, required: true, min: 0 },
-  currency: { type: String, default: 'INR', enum: ['INR'] },
-};
+const refurbSchema = new Schema(
+  {
+    grade: { type: String, enum: ['A', 'B', 'C'], required: true },
+    warrantyDays: { type: Number, required: true },
+    checkReport: { type: String },
+  },
+  { _id: false },
+);
 
 const productSchema = new Schema(
   {
+    title: { type: String, required: true, trim: true },
+    description: { type: String, required: true, trim: true },
     slug: { type: String, required: true, unique: true, lowercase: true, trim: true },
-    title: { type: localizedString, required: true },
-    description: { type: localizedString, required: true },
-    brand: { type: String, required: true },
-    condition: {
-      type: String,
-      required: true,
-      enum: ['new', 'refurbished', 'buyback'],
-    },
-    refurbGrade: { type: String, enum: ['A', 'B', 'C'] },
-    price: { type: money, required: true },
-    mrp: { type: money },
-    images: [{ url: String, alt: localizedString, width: Number, height: Number }],
-    inStock: { type: Boolean, default: true },
+    brandId: { type: Schema.Types.ObjectId, ref: 'Brand', required: true },
+    categoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
+    condition: { type: String, enum: ['new', 'refurbished'], required: true },
+    refurb: { type: refurbSchema, default: undefined }, // only for refurbished
+    tags: { type: [String], default: [] },
+    is5g: { type: Boolean, default: false },
+    images: { type: [imageSchema], default: [] },
     ratingAvg: { type: Number, default: 0, min: 0, max: 5 },
     ratingCount: { type: Number, default: 0, min: 0 },
+    isActive: { type: Boolean, default: true },
+
+    // ----- Denormalized aggregates derived from variants (kept in sync) -----
+    // `price` = min variant price (the "from" price); indexed for fast sort/filter.
+    price: { type: Number, default: 0 },
+    priceMax: { type: Number, default: 0 },
+    mrp: { type: Number, default: 0 }, // mrp of the cheapest variant
+    discountPct: { type: Number, default: 0 }, // best discount across variants
+    inStock: { type: Boolean, default: false },
+    ramOptions: { type: [Number], default: [] },
+    storageOptions: { type: [Number], default: [] },
+    variantCount: { type: Number, default: 0 },
   },
   { timestamps: true },
 );
 
-// Indexes that back the list endpoint's filter + sort, plus bilingual search.
-// (slug already gets a unique index from `unique: true` above.)
-productSchema.index({ condition: 1, createdAt: -1 });
-productSchema.index({ brand: 1, createdAt: -1 });
-productSchema.index({ 'title.en': 'text', 'title.mr': 'text', brand: 'text' });
+// Text search over title/description + tags.
+productSchema.index({ title: 'text', description: 'text', tags: 'text' });
+// Compound indexes backing brand/category browse sorted by price.
+productSchema.index({ brandId: 1, price: 1 });
+productSchema.index({ categoryId: 1, price: 1 });
+// Common filter facets paired with price.
+productSchema.index({ condition: 1, price: 1 });
+productSchema.index({ is5g: 1, price: 1 });
+productSchema.index({ ramOptions: 1 });
+productSchema.index({ storageOptions: 1 });
 
+export type Product = InferSchemaType<typeof productSchema>;
+export type ProductDoc = HydratedDocument<Product>;
 export const ProductModel = model('Product', productSchema);

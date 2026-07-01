@@ -1,5 +1,4 @@
-import { setRequestLocale } from 'next-intl/server';
-import { Link } from '@/i18n/navigation';
+import Link from 'next/link';
 import { ThemeToggle } from '@/components/theme-toggle';
 
 // Literal class strings so Tailwind's content scanner keeps them.
@@ -66,10 +65,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-export default async function StyleguidePage(props: { params: Promise<{ locale: string }> }) {
-  const { locale } = await props.params;
-  setRequestLocale(locale);
-
+export default function StyleguidePage() {
   return (
     <main id="main" className="container mx-auto max-w-5xl space-y-12 px-4 py-12">
       <header className="flex items-center justify-between gap-4">
@@ -98,23 +94,14 @@ export default async function StyleguidePage(props: { params: Promise<{ locale: 
         </div>
       </Section>
 
-      <Section title="Typography">
+      <Section title="Typography (Noto Sans)">
         <div className="space-y-3 rounded-lg border border-border bg-card p-6">
-          <p className="text-sm text-muted-foreground">Latin — Noto Sans</p>
           {TYPE_SCALE.map((t) => (
             <p key={t.cls} className={`${t.cls} font-semibold`}>
               Mobile Planet{' '}
               <span className="font-normal text-muted-foreground">— {t.label}</span>
             </p>
           ))}
-          <hr className="border-border" />
-          <p className="text-sm text-muted-foreground">Devanagari — Noto Sans Devanagari (mr)</p>
-          <p lang="mr" className="text-3xl font-semibold">
-            मोबाइल प्लॅनेट — विश्वासार्ह फोन
-          </p>
-          <p lang="mr" className="text-base text-muted-foreground">
-            नवीन, रिफर्बिश्ड आणि बायबॅक स्मार्टफोन्स — प्रामाणिक किमतीत.
-          </p>
         </div>
       </Section>
 

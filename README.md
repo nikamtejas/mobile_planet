@@ -1,6 +1,6 @@
 # Mobile Planet
 
-Bilingual (English + मराठी) Indian mobile store — **new, certified refurbished, and buyback/exchange**
+English Indian mobile store — **new, certified refurbished, and buyback/exchange**
 smartphones. Built for speed on low-end Android, SEO-first.
 
 ## Monorepo layout
@@ -57,7 +57,22 @@ pnpm --filter @mobile-planet/api seed   # admin user + sample products (needs MO
 | POST | `/api/auth/logout` | `{ refreshToken }` → 204 |
 | GET | `/api/auth/me` | **Bearer** access token → current user |
 | GET | `/api/admin/ping` | **Bearer** + `admin` role (RBAC) |
-| GET | `/api/products` | paginated, zod-validated, indexed |
+| GET | `/api/products` | list: pagination + sort + filters (brand, category, price band, ramGb, storageGb, is5g, condition, q) |
+| GET | `/api/products/:slug` | product detail with variants |
+| GET | `/api/search/typeahead?q=` | fast minimal suggestions |
+| `*` | `/api/admin/catalog/{brands,categories,products,variants}` | CRUD — **Bearer** + `admin`/`staff` |
+| POST | `/api/admin/catalog/upload` | image → Cloudinary (multipart `file`) |
+| POST | `/api/admin/catalog/products/import` | CSV bulk import (multipart `file`) → row error report |
+
+Catalog data model: `Brand`, `Category`, `Product`, `ProductVariant` (variant `price ≤ mrp`, unique `sku`).
+Text fields are plain English strings. For fast filtering, products
+carry **denormalized aggregates** (`price`=min variant price, `mrp`, `discountPct`, `ramOptions`,
+`storageOptions`, `inStock`) kept in sync on variant changes; indexes: text on
+`title.en/description.en/tags`, compound `{brandId, price}` / `{categoryId, price}`, unique `slug`.
+Prices are integer **paise** (₹14,999 → `1499900`).
+
+Seed (`pnpm --filter @mobile-planet/api seed`) loads ~50 real Indian-market phones across
+Apple/Samsung/Xiaomi/Realme/OnePlus/Oppo/Vivo with genuine MRP/price spreads, plus the admin user.
 
 Auth: short-lived JWT access + rotating JWT refresh (DB-backed, reuse detection). SMS is stubbed
 behind `SmsSender` (`SMS_PROVIDER=console` logs the OTP); swap in MSG91/Twilio later. Invalid input
@@ -79,8 +94,8 @@ pnpm format         # prettier --write
 ## Design system
 
 `design-system/MASTER.md` is the source of truth. It was generated with the **ui-ux-pro-max**
-skill (`.claude/skills/ui-ux-pro-max`) and extended with a project addendum (bilingual
-EN/MR typography, the low-end-Android performance budget, and the 3D progressive-enhancement
+skill (`.claude/skills/ui-ux-pro-max`) and extended with a project addendum (English
+typography, the low-end-Android performance budget, and the 3D progressive-enhancement
 policy). Regenerate the baseline with:
 
 ```bash

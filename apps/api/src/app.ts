@@ -8,6 +8,8 @@ import { healthRouter } from './routes/health.route';
 import { productsRouter } from './routes/products.route';
 import { authRouter } from './routes/auth.route';
 import { adminRouter } from './routes/admin.route';
+import { searchRouter } from './routes/search.route';
+import { catalogAdminRouter } from './routes/catalog-admin.route';
 import { errorHandler, notFound } from './middleware/error';
 
 /** Build the Express app (no listen) so it can be imported in tests too. */
@@ -32,8 +34,10 @@ export function createApp() {
 
   app.use('/health', healthRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/admin/catalog', catalogAdminRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/products', productsRouter);
+  app.use('/api/search', searchRouter);
 
   app.use(notFound);
   app.use(errorHandler);

@@ -34,6 +34,11 @@ const envSchema = z.object({
   SMS_PROVIDER: z.enum(['console', 'msg91', 'twilio']).default('console'),
   GOOGLE_CLIENT_ID: z.string().optional(),
 
+  // Cloudinary (media). All three required to enable image upload.
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
+
   // Seed
   SEED_ADMIN_MOBILE: z.string().default('+919999900000'),
 });

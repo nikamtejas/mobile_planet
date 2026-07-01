@@ -10,20 +10,6 @@ import { z } from 'zod';
 /* Primitives                                                          */
 /* ------------------------------------------------------------------ */
 
-/** Supported UI locales. Marathi (`mr`) renders in Devanagari. */
-export const localeSchema = z.enum(['en', 'mr']);
-export type Locale = z.infer<typeof localeSchema>;
-
-export const LOCALES = localeSchema.options;
-export const DEFAULT_LOCALE: Locale = 'en';
-
-/** Bilingual string. `en` required; `mr` optional (falls back to `en`). */
-export const localizedStringSchema = z.object({
-  en: z.string().min(1),
-  mr: z.string().min(1).optional(),
-});
-export type LocalizedString = z.infer<typeof localizedStringSchema>;
-
 /** Money is stored in the smallest unit (paise) to avoid float drift. */
 export const moneySchema = z.object({
   /** Amount in paise (e.g. ₹14,999.00 => 1499900). */
@@ -36,45 +22,99 @@ export type Money = z.infer<typeof moneySchema>;
 /* Catalog                                                            */
 /* ------------------------------------------------------------------ */
 
-/** A phone can be sold new, refurbished, or accepted via buyback/exchange. */
-export const productConditionSchema = z.enum(['new', 'refurbished', 'buyback']);
+/** Catalog products are sold new or refurbished. (Buyback/exchange is a separate flow.) */
+export const productConditionSchema = z.enum(['new', 'refurbished']);
 export type ProductCondition = z.infer<typeof productConditionSchema>;
 
 /** Refurbished grade; only meaningful when condition === 'refurbished'. */
 export const refurbGradeSchema = z.enum(['A', 'B', 'C']);
 export type RefurbGrade = z.infer<typeof refurbGradeSchema>;
 
+export const slugSchema = z
+  .string()
+  .min(1)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'slug must be kebab-case');
+
 export const productImageSchema = z.object({
   url: z.string().url(),
-  alt: localizedStringSchema,
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
+  alt: z.string().optional(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
 });
 export type ProductImage = z.infer<typeof productImageSchema>;
 
-export const productSchema = z.object({
+export const refurbSchema = z.object({
+  grade: refurbGradeSchema,
+  warrantyDays: z.number().int().positive(),
+  checkReport: z.string().optional(),
+});
+export type Refurb = z.infer<typeof refurbSchema>;
+
+/* ---- Response DTOs (text already resolved to the requested locale) ---- */
+
+export const brandDtoSchema = z.object({
   id: z.string(),
-  /** URL-safe, used for SEO routes. */
-  slug: z
-    .string()
-    .min(1)
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'slug must be kebab-case'),
-  title: localizedStringSchema,
-  description: localizedStringSchema,
-  brand: z.string().min(1),
+  name: z.string(),
+  slug: z.string(),
+  logoUrl: z.string().optional(),
+  country: z.string().optional(),
+});
+export type BrandDto = z.infer<typeof brandDtoSchema>;
+
+export const categoryDtoSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+});
+export type CategoryDto = z.infer<typeof categoryDtoSchema>;
+
+export const variantDtoSchema = z.object({
+  id: z.string(),
+  sku: z.string(),
+  color: z.string(),
+  ramGb: z.number().int().positive(),
+  storageGb: z.number().int().positive(),
+  /** Amounts in paise (₹14,999 => 1499900). */
+  price: z.number().int().nonnegative(),
+  mrp: z.number().int().nonnegative(),
+  discountPct: z.number().int().nonnegative(),
+  stock: z.number().int().nonnegative(),
+  inStock: z.boolean(),
+  images: z.array(productImageSchema),
+});
+export type VariantDto = z.infer<typeof variantDtoSchema>;
+
+/** Compact product representation for list/grid + typeahead. */
+export const productCardDtoSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  title: z.string(),
+  brand: z.string(),
   condition: productConditionSchema,
   refurbGrade: refurbGradeSchema.optional(),
-  price: moneySchema,
-  /** Optional pre-discount price for showing savings. */
-  mrp: moneySchema.optional(),
-  images: z.array(productImageSchema).default([]),
-  inStock: z.boolean().default(true),
-  ratingAvg: z.number().min(0).max(5).default(0),
-  ratingCount: z.number().int().nonnegative().default(0),
-  createdAt: z.string().datetime().optional(),
-  updatedAt: z.string().datetime().optional(),
+  is5g: z.boolean(),
+  price: z.number().int().nonnegative(),
+  mrp: z.number().int().nonnegative(),
+  discountPct: z.number().int().nonnegative(),
+  inStock: z.boolean(),
+  ratingAvg: z.number(),
+  ratingCount: z.number().int().nonnegative(),
+  thumbnail: z.string().optional(),
 });
-export type Product = z.infer<typeof productSchema>;
+export type ProductCardDto = z.infer<typeof productCardDtoSchema>;
+
+export const productDetailDtoSchema = productCardDtoSchema.extend({
+  description: z.string(),
+  tags: z.array(z.string()),
+  brandRef: brandDtoSchema,
+  category: categoryDtoSchema.optional(),
+  refurb: refurbSchema.optional(),
+  images: z.array(productImageSchema),
+  variants: z.array(variantDtoSchema),
+  ramOptions: z.array(z.number().int().positive()),
+  storageOptions: z.array(z.number().int().positive()),
+});
+export type ProductDetailDto = z.infer<typeof productDetailDtoSchema>;
 
 /* ------------------------------------------------------------------ */
 /* API: pagination                                                    */
@@ -87,12 +127,138 @@ export const paginationQuerySchema = z.object({
 });
 export type PaginationQuery = z.infer<typeof paginationQuerySchema>;
 
+/** Coerce a query-string boolean ("true"/"1") without JS truthiness pitfalls. */
+const queryBoolean = z
+  .union([z.literal('true'), z.literal('false'), z.literal('1'), z.literal('0'), z.boolean()])
+  .transform((v) => v === true || v === 'true' || v === '1');
+
+export const productSortSchema = z.enum([
+  'relevance',
+  'price_asc',
+  'price_desc',
+  'newest',
+  'rating',
+  'discount',
+]);
+export type ProductSort = z.infer<typeof productSortSchema>;
+
 export const productListQuerySchema = paginationQuerySchema.extend({
+  q: z.string().trim().min(1).optional(),
+  brand: z.string().optional(), // brand slug
+  category: z.string().optional(), // category slug
   condition: productConditionSchema.optional(),
-  brand: z.string().optional(),
-  q: z.string().optional(),
+  minPrice: z.coerce.number().int().nonnegative().optional(), // paise
+  maxPrice: z.coerce.number().int().nonnegative().optional(),
+  ramGb: z.coerce.number().int().positive().optional(),
+  storageGb: z.coerce.number().int().positive().optional(),
+  is5g: queryBoolean.optional(),
+  sort: productSortSchema.optional(),
 });
 export type ProductListQuery = z.infer<typeof productListQuerySchema>;
+
+export const typeaheadQuerySchema = z.object({
+  q: z.string().trim().min(1),
+  limit: z.coerce.number().int().positive().max(20).default(8),
+});
+export type TypeaheadQuery = z.infer<typeof typeaheadQuerySchema>;
+
+/* ---- Admin write inputs ---- */
+
+export const brandInputSchema = z.object({
+  name: z.string().trim().min(1),
+  slug: slugSchema,
+  logoUrl: z.string().url().optional(),
+  country: z.string().optional(),
+});
+export type BrandInput = z.infer<typeof brandInputSchema>;
+export const brandUpdateSchema = brandInputSchema.partial();
+
+export const categoryInputSchema = z.object({
+  name: z.string().trim().min(1),
+  slug: slugSchema,
+});
+export type CategoryInput = z.infer<typeof categoryInputSchema>;
+export const categoryUpdateSchema = categoryInputSchema.partial();
+
+const productInputBase = z.object({
+  title: z.string().trim().min(1),
+  description: z.string().trim().min(1),
+  slug: slugSchema,
+  brandId: z.string().min(1),
+  categoryId: z.string().min(1).optional(),
+  condition: productConditionSchema,
+  refurb: refurbSchema.optional(),
+  tags: z.array(z.string()).default([]),
+  is5g: z.boolean().default(false),
+  images: z.array(productImageSchema).default([]),
+  ratingAvg: z.number().min(0).max(5).optional(),
+  ratingCount: z.number().int().nonnegative().optional(),
+});
+const refurbRequiredWhenRefurbished = (p: { condition: ProductCondition; refurb?: unknown }) =>
+  p.condition !== 'refurbished' || p.refurb !== undefined;
+
+export const productInputSchema = productInputBase.refine(refurbRequiredWhenRefurbished, {
+  message: 'refurb details are required when condition is "refurbished"',
+  path: ['refurb'],
+});
+export type ProductInput = z.infer<typeof productInputSchema>;
+export const productUpdateSchema = productInputBase.partial();
+
+const variantInputBase = z.object({
+  sku: z.string().trim().min(1),
+  color: z.string().trim().min(1),
+  ramGb: z.number().int().positive(),
+  storageGb: z.number().int().positive(),
+  mrp: z.number().int().positive(),
+  price: z.number().int().positive(),
+  stock: z.number().int().nonnegative().default(0),
+  images: z.array(productImageSchema).default([]),
+});
+export const variantInputSchema = variantInputBase.refine((v) => v.price <= v.mrp, {
+  message: 'price must be <= mrp',
+  path: ['price'],
+});
+export type VariantInput = z.infer<typeof variantInputSchema>;
+export const variantUpdateSchema = variantInputBase.partial();
+
+/** One CSV row = one variant, keyed by product `slug` (rows sharing a slug group into one product). */
+export const productImportRowSchema = z
+  .object({
+    slug: slugSchema,
+    title: z.string().trim().min(1),
+    description: z.string().trim().min(1),
+    brandSlug: z.string().trim().min(1),
+    categorySlug: z.string().trim().optional(),
+    condition: productConditionSchema,
+    refurbGrade: refurbGradeSchema.optional(),
+    warrantyDays: z.coerce.number().int().positive().optional(),
+    is5g: queryBoolean.optional(),
+    tags: z.string().optional(), // comma-separated
+    color: z.string().trim().min(1),
+    ramGb: z.coerce.number().int().positive(),
+    storageGb: z.coerce.number().int().positive(),
+    mrp: z.coerce.number().int().positive(),
+    price: z.coerce.number().int().positive(),
+    stock: z.coerce.number().int().nonnegative(),
+    sku: z.string().trim().min(1),
+  })
+  .refine((r) => r.price <= r.mrp, { message: 'price must be <= mrp', path: ['price'] })
+  .refine((r) => r.condition !== 'refurbished' || (r.refurbGrade && r.warrantyDays), {
+    message: 'refurbGrade and warrantyDays are required when condition is "refurbished"',
+    path: ['refurbGrade'],
+  });
+export type ProductImportRow = z.infer<typeof productImportRowSchema>;
+
+export interface ImportError {
+  row: number;
+  message: string;
+}
+export interface ImportReport {
+  importedProducts: number;
+  importedVariants: number;
+  failedRows: number;
+  errors: ImportError[];
+}
 
 /** Generic paginated envelope returned by list endpoints. */
 export const paginationMetaSchema = z.object({

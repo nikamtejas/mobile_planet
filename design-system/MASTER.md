@@ -212,25 +212,19 @@ Before delivering any UI code, verify:
 # Project Addendum — Mobile Planet (overrides + extensions)
 
 > The section above is the skill-generated baseline (ui-ux-pro-max). The rules below are
-> **project-specific extensions** required by the spec (bilingual IN store, low-end Android,
+> **project-specific extensions** required by the spec (English-only IN store, low-end Android,
 > SEO-first). On any conflict, **this addendum wins.**
 
-## A1. Bilingual Typography (English + Marathi / Devanagari)
+## A1. Typography (English only)
 
-The store renders in `en` and `mr` (Marathi). Marathi uses the **Devanagari** script, which the
-baseline Latin fonts (Rubik / Nunito Sans) do **not** cover.
+The store is **English-only** (Marathi/Devanagari support was removed). Copy and catalog text are
+plain strings.
 
-- **Latin (en):** `Noto Sans` (UI + body) — variable, `font-display: swap`. Pairs metrically with
-  Noto Sans Devanagari for consistent rhythm across scripts; strong legibility on cheap panels.
-- **Devanagari (mr):** `Noto Sans Devanagari` (variable, `font-display: swap`). Noto guarantees
-  full conjunct/matra coverage and avoids tofu (□) glyphs.
-- Wire both via `next/font` with `subsets: ['latin']` + `['devanagari']`; expose as CSS vars
-  `--font-latin` and `--font-deva`. The `<html lang>` / locale selects the stack; never ship the
-  Devanagari font to `en` users (saves ~150–250 KB on the hot path).
-- Devanagari has **taller ascenders/descenders** → use `line-height: 1.6–1.75` for `mr` body, and
-  do not clamp `mr` headings as tightly as Latin. Test the largest Dynamic Type size.
-- Numerals: use **Western Arabic numerals** for prices (₹) in both locales; tabular figures for
-  price columns to prevent CLS.
+- **UI + body:** `Noto Sans` (variable, `font-display: swap`) — strong legibility at small sizes on
+  cheap panels. Wired via `next/font` (`subsets: ['latin']`) → CSS var `--font-latin` (Tailwind
+  `font-sans`).
+- Numerals: **Western Arabic numerals** for prices (₹); tabular figures for price columns to
+  prevent CLS.
 
 ## A2. Performance Budget (low-end Android is the reference device)
 
@@ -244,7 +238,7 @@ Reference device: **₹8–12k Android, 4G/3G, throttled CPU.** Budgets are hard
 | TTFB | ≤ 0.8 s |
 | JS shipped to a product/listing route (gzip) | **≤ 170 KB** initial |
 | Largest image (hero) | ≤ 100 KB, AVIF/WebP, explicit `width`/`height` |
-| Web font payload (per locale) | ≤ 2 families, subset, `swap` |
+| Web font payload | ≤ 2 families, subset, `swap` |
 
 Enforcement: route-level code splitting, RSC by default, `next/image` with `sizes`, no render-blocking
 3rd-party JS, virtualize lists ≥ 50 items, skeletons for > 300 ms loads.

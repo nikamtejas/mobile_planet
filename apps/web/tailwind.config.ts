@@ -14,9 +14,7 @@ const config: Config = {
     },
     extend: {
       fontFamily: {
-        // Latin first; Devanagari fallback covers Marathi glyphs.
-        sans: ['var(--font-latin)', 'var(--font-deva)', 'system-ui', 'sans-serif'],
-        deva: ['var(--font-deva)', 'sans-serif'],
+        sans: ['var(--font-latin)', 'system-ui', 'sans-serif'],
       },
       colors: {
         border: 'hsl(var(--border) / <alpha-value>)',

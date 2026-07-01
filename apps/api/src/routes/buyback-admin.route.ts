@@ -3,8 +3,9 @@ import {
   buybackAdminUpdateSchema,
   buybackPriceRuleInputSchema,
   buybackPriceRuleUpdateSchema,
+  refurbishIntakeSchema,
 } from '@mobile-planet/types';
-import type { BuybackAdminUpdate } from '@mobile-planet/types';
+import type { BuybackAdminUpdate, RefurbishIntakeInput } from '@mobile-planet/types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import * as buyback from '../services/buyback.service';
@@ -29,6 +30,20 @@ buybackAdminRouter.patch(
     try {
       const body = res.locals.validatedBody as BuybackAdminUpdate;
       res.json({ data: await buyback.adminUpdateStatus(req.params.id as string, body) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+/* ------- Intake: accepted device → refurbished stock ------- */
+buybackAdminRouter.post(
+  '/requests/:id/refurbish',
+  validateBody(refurbishIntakeSchema),
+  async (req, res, next) => {
+    try {
+      const body = res.locals.validatedBody as RefurbishIntakeInput;
+      res.status(201).json({ data: await buyback.refurbishFromRequest(req.params.id as string, body) });
     } catch (err) {
       next(err);
     }

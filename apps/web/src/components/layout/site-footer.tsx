@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { NewsletterSignup } from '@/components/marketing/newsletter-signup';
 
 export function SiteFooter() {
   return (
@@ -26,9 +27,24 @@ export function SiteFooter() {
             <li><Link href="/compare" className="hover:text-foreground">Compare</Link></li>
           </ul>
         </nav>
-        <div className="text-sm">
-          <p className="mb-2 font-semibold">Help</p>
-          <p className="text-muted-foreground">Prices are GST-inclusive in ₹ (INR). EMI options available at checkout.</p>
+        <nav aria-label="Help" className="text-sm">
+          <p className="mb-2 font-semibold">Help &amp; trust</p>
+          <ul className="space-y-1 text-muted-foreground">
+            <li><Link href="/warranty" className="hover:text-foreground">Warranty</Link></li>
+            <li><Link href="/returns" className="hover:text-foreground">Returns &amp; RMA</Link></li>
+            <li><Link href="/stores" className="hover:text-foreground">Store locator</Link></li>
+            <li><Link href="/buyback" className="hover:text-foreground">Sell your phone</Link></li>
+          </ul>
+        </nav>
+      </div>
+
+      <div className="border-t border-border">
+        <div className="container mx-auto flex flex-col gap-2 px-4 py-6 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold">Get deals &amp; drops</p>
+            <p className="text-sm text-muted-foreground">GST-inclusive ₹ pricing · EMI at checkout.</p>
+          </div>
+          <NewsletterSignup />
         </div>
       </div>
       <div className="border-t border-border py-4 text-center text-xs text-muted-foreground">

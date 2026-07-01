@@ -14,7 +14,11 @@ import type {
   CartDto,
   CreateOrderInput,
   OrderDto,
+  ReviewDto,
+  ReviewEligibilityDto,
+  ReviewInput,
   ServiceabilityDto,
+  StoreLocationDto,
   UserDto,
 } from '@mobile-planet/types';
 
@@ -148,6 +152,35 @@ export const buybackAdminApi = {
       method: 'PATCH',
       body,
     }),
+  refurbish: (
+    id: string,
+    body: { grade: 'A' | 'B' | 'C'; warrantyDays: number; salePrice: number; stock: number },
+  ) =>
+    req<{ data: { productId: string; slug: string } }>(
+      `/api/admin/buyback/requests/${id}/refurbish`,
+      { method: 'POST', body },
+    ),
 };
+
+export const reviewApi = {
+  list: (slug: string) => req<{ data: ReviewDto[] }>(`/api/products/${slug}/reviews`),
+  eligibility: (slug: string) =>
+    req<{ data: ReviewEligibilityDto }>(`/api/products/${slug}/reviews/eligibility`),
+  create: (slug: string, body: ReviewInput) =>
+    req<{ data: ReviewDto }>(`/api/products/${slug}/reviews`, { method: 'POST', body }),
+};
+
+export const reviewsAdminApi = {
+  queue: (status?: string) =>
+    req<{ data: ReviewDto[] }>(`/api/admin/reviews${status ? `?status=${status}` : ''}`),
+  moderate: (id: string, status: 'approved' | 'rejected') =>
+    req<{ data: ReviewDto }>(`/api/admin/reviews/${id}`, { method: 'PATCH', body: { status } }),
+};
+
+export const storeApi = (q?: string) =>
+  req<{ data: StoreLocationDto[] }>(`/api/stores${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+
+export const newsletterApi = (email: string) =>
+  req<{ ok: boolean }>('/api/newsletter/subscribe', { method: 'POST', body: { email } });
 
 export const apiBase = BASE;

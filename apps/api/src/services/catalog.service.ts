@@ -241,6 +241,15 @@ export async function getProductBySlug(slug: string): Promise<ProductDetailDto> 
             grade: product.refurb.grade as RefurbGrade,
             warrantyDays: product.refurb.warrantyDays,
             ...(product.refurb.checkReport ? { checkReport: product.refurb.checkReport } : {}),
+            ...(product.refurb.checklist
+              ? {
+                  checklist: product.refurb.checklist.map((c) => ({
+                    label: c.label,
+                    ok: c.ok,
+                    ...(c.category ? { category: c.category } : {}),
+                  })),
+                }
+              : {}),
           },
         }
       : {}),

@@ -11,6 +11,7 @@ import {
   type BuybackVariantDto,
   type FulfilmentMode,
   type PayoutMode,
+  type RefurbishIntakeInput,
 } from '@mobile-planet/types';
 import { ApiError } from '../utils/errors';
 import { escapeRegex } from '../utils/localize';
@@ -18,7 +19,10 @@ import { BuybackPriceRuleModel, type BuybackPriceRuleDoc } from '../models/buyba
 import { BuybackRequestModel, type BuybackRequestDoc } from '../models/buyback-request.model';
 import { BrandModel } from '../models/brand.model';
 import { ProductModel } from '../models/product.model';
+import { ProductVariantModel } from '../models/product-variant.model';
 import { AddressModel } from '../models/address.model';
+import { recomputeAggregates } from './catalog.service';
+import { buildRefurbChecklist, REFURB_CHECK_COUNT } from './refurb-checklist';
 
 const QUOTE_TTL_MS = 48 * 60 * 60 * 1000;
 
@@ -270,6 +274,72 @@ export async function adminUpdateStatus(
   });
   await req.save();
   return toRequestDto(req);
+}
+
+/** Admin intake: turn an inspected/accepted buyback device into refurbished stock. */
+export async function refurbishFromRequest(
+  requestId: string,
+  input: RefurbishIntakeInput,
+): Promise<{ productId: string; slug: string }> {
+  const req = await BuybackRequestModel.findById(requestId);
+  if (!req) throw new ApiError(404, 'BUYBACK_NOT_FOUND', 'Trade-in request not found');
+  if (!['inspected', 'accepted', 'adjusted', 'paid'].includes(req.status)) {
+    throw new ApiError(400, 'NOT_INTAKE_READY', 'Device must be inspected/accepted before refurbishing');
+  }
+  if (req.refurbishedProductId) {
+    throw new ApiError(400, 'ALREADY_REFURBISHED', 'This device is already refurbished stock');
+  }
+  const device = req.device!;
+
+  const origVariant = await ProductVariantModel.findOne({ sku: device.sku }).lean();
+  const origProduct = origVariant
+    ? await ProductModel.findById(origVariant.productId).lean()
+    : device.productId
+      ? await ProductModel.findById(device.productId).lean()
+      : null;
+
+  const brandId = device.brandId ?? origProduct?.brandId;
+  if (!brandId) throw new ApiError(400, 'BRAND_MISSING', 'Cannot resolve brand for this device');
+
+  const slug = `${device.sku.toLowerCase()}-refurb-${Date.now().toString(36)}`;
+  const salePrice = input.salePrice;
+  const mrp = input.mrp ?? origVariant?.mrp ?? salePrice;
+
+  const product = await ProductModel.create({
+    title: `${device.model} (Refurbished · Grade ${input.grade})`,
+    description: `Certified refurbished ${device.model}. ${REFURB_CHECK_COUNT}-point inspection, ${input.warrantyDays}-day warranty.`,
+    slug,
+    brandId,
+    categoryId: origProduct?.categoryId,
+    condition: 'refurbished',
+    refurb: {
+      grade: input.grade,
+      warrantyDays: input.warrantyDays,
+      checkReport: `${REFURB_CHECK_COUNT}-point inspection`,
+      checklist: buildRefurbChecklist(input.grade),
+    },
+    tags: ['refurbished', device.brand.toLowerCase()],
+    is5g: origProduct?.is5g ?? false,
+    images: [],
+  });
+
+  await ProductVariantModel.create({
+    productId: product._id,
+    sku: `${slug}-v`.toUpperCase(),
+    color: origVariant?.color ?? 'As inspected',
+    ramGb: origVariant?.ramGb ?? 6,
+    storageGb: origVariant?.storageGb ?? 128,
+    mrp,
+    price: salePrice,
+    stock: input.stock,
+  });
+  await recomputeAggregates(product._id);
+
+  req.set('refurbishedProductId', product._id);
+  req.timeline.push({ status: req.status, at: new Date(), note: `Refurbished as ${slug}` });
+  await req.save();
+
+  return { productId: String(product._id), slug: product.slug };
 }
 
 /* ------------------------------ Price rules (admin) ------------------------------ */

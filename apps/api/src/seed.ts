@@ -10,6 +10,15 @@ import { ProductModel } from './models/product.model';
 import { ProductVariantModel } from './models/product-variant.model';
 import { CouponModel } from './models/coupon.model';
 import { BuybackPriceRuleModel } from './models/buyback-price-rule.model';
+import { StoreLocationModel } from './models/store-location.model';
+import { buildRefurbChecklist } from './services/refurb-checklist';
+
+const stores = [
+  { name: 'Mobile Planet Koregaon Park', address: 'Lane 5, Koregaon Park', city: 'Pune', state: 'Maharashtra', pincode: '411001', lat: 18.5362, lng: 73.8939, phone: '+912041234567', hours: '10am–9pm' },
+  { name: 'Mobile Planet Bandra', address: 'Linking Road, Bandra West', city: 'Mumbai', state: 'Maharashtra', pincode: '400050', lat: 19.0607, lng: 72.8362, phone: '+912261234567', hours: '11am–9pm' },
+  { name: 'Mobile Planet Indiranagar', address: '100 Feet Road, Indiranagar', city: 'Bengaluru', state: 'Karnataka', pincode: '560038', lat: 12.9719, lng: 77.6412, phone: '+918041234567', hours: '10am–9pm' },
+  { name: 'Mobile Planet Connaught Place', address: 'Block A, Connaught Place', city: 'New Delhi', state: 'Delhi', pincode: '110001', lat: 28.6315, lng: 77.2167, phone: '+911141234567', hours: '10:30am–9pm' },
+];
 
 // Standard trade-in deduction schedule (percent of base, or flat paise).
 const BUYBACK_DEDUCTIONS = [
@@ -151,7 +160,7 @@ async function seed(): Promise<void> {
 
   let variantCount = 0;
   let ruleCount = 0;
-  for (const [i, p] of phones.entries()) {
+  for (const p of phones) {
     const set: Record<string, unknown> = {
       title: p.name,
       description: `${p.name} — ${p.is5g ? '5G ' : ''}smartphone available at Mobile Planet.`,
@@ -160,11 +169,9 @@ async function seed(): Promise<void> {
       condition: p.condition ?? 'new',
       is5g: p.is5g,
       tags: [p.brand, p.category, p.is5g ? '5g' : '4g'],
-      // Deterministic pseudo-ratings so AggregateRating has real data.
-      ratingAvg: Math.round((4 + ((i * 7) % 9) / 10) * 10) / 10, // 4.0–4.8
-      ratingCount: 25 + ((i * 37) % 470),
+      // Ratings accrue from real, moderated reviews only (no placeholders).
     };
-    if (p.refurb) set.refurb = p.refurb;
+    if (p.refurb) set.refurb = { ...p.refurb, checklist: buildRefurbChecklist(p.refurb.grade) };
 
     const product = await ProductModel.findOneAndUpdate(
       { slug: p.slug },
@@ -218,6 +225,9 @@ async function seed(): Promise<void> {
   for (const c of coupons) {
     await CouponModel.findOneAndUpdate({ code: c.code }, { $set: c }, { upsert: true });
   }
+  for (const s of stores) {
+    await StoreLocationModel.findOneAndUpdate({ name: s.name }, { $set: s }, { upsert: true });
+  }
 
   const adminMobile = normalizeMobile(env.SEED_ADMIN_MOBILE);
   const admin = await UserModel.findOneAndUpdate(
@@ -231,6 +241,7 @@ async function seed(): Promise<void> {
   console.log(`✓ Products: ${phones.length} (variants: ${variantCount})`);
   console.log(`✓ Buyback price rules: ${ruleCount}`);
   console.log(`✓ Coupons: ${coupons.map((c) => c.code).join(', ')}`);
+  console.log(`✓ Stores: ${stores.length}`);
   console.log(`✓ Admin: ${admin?.mobile ?? adminMobile}`);
 
   await disconnectDb();

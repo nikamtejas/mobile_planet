@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { buybackAdminApi } from '@/lib/client-api';
@@ -30,7 +31,26 @@ function QueueRow({ req, onChanged }: { req: BuybackRequestDto; onChanged: () =>
   const [revised, setRevised] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const [grade, setGrade] = useState<'A' | 'B' | 'C'>('B');
+  const [sale, setSale] = useState('');
+  const [refurbSlug, setRefurbSlug] = useState<string | null>(null);
   const amt = req.revisedQuote?.amount ?? req.quote.finalQuote;
+
+  const refurbish = async () => {
+    setBusy(true);
+    try {
+      const r = await buybackAdminApi.refurbish(req.id, {
+        grade,
+        warrantyDays: 180,
+        salePrice: Math.round(Number(sale) * 100),
+        stock: 1,
+      });
+      setRefurbSlug(r.data.slug);
+      onChanged();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const update = async () => {
     setBusy(true);
@@ -89,6 +109,41 @@ function QueueRow({ req, onChanged }: { req: BuybackRequestDto; onChanged: () =>
         <Button type="button" size="sm" onClick={update} disabled={busy}>
           Update
         </Button>
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border pt-2">
+        <span className="text-xs text-muted-foreground">Intake → refurb stock:</span>
+        <select
+          className={cn(inputCls, 'cursor-pointer')}
+          value={grade}
+          onChange={(e) => setGrade(e.target.value as 'A' | 'B' | 'C')}
+        >
+          {(['A', 'B', 'C'] as const).map((g) => (
+            <option key={g} value={g}>
+              Grade {g}
+            </option>
+          ))}
+        </select>
+        <input
+          className={cn(inputCls, 'w-28')}
+          inputMode="numeric"
+          placeholder="Sale ₹"
+          value={sale}
+          onChange={(e) => setSale(e.target.value.replace(/\D/g, ''))}
+        />
+        <Button type="button" size="sm" variant="outline" onClick={refurbish} disabled={busy || !sale}>
+          Create refurb stock
+        </Button>
+        {refurbSlug && (
+          <a
+            href={`/products/${refurbSlug}`}
+            target="_blank"
+            rel="noreferrer"
+            className="text-xs text-accent hover:underline"
+          >
+            view {refurbSlug}
+          </a>
+        )}
       </div>
     </li>
   );
@@ -171,7 +226,12 @@ export function BuybackAdminView() {
 
   return (
     <main id="main" className="container mx-auto max-w-4xl px-4 py-8">
-      <h1 className="mb-4 text-2xl font-extrabold">Buyback admin</h1>
+      <div className="mb-4 flex items-center gap-4">
+        <h1 className="text-2xl font-extrabold">Buyback admin</h1>
+        <Link href="/admin/reviews" className="text-sm text-accent hover:underline">
+          → Review moderation
+        </Link>
+      </div>
       <div className="mb-6 flex gap-2">
         {(['queue', 'rules'] as const).map((t) => (
           <button

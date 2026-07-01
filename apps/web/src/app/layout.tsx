@@ -8,6 +8,7 @@ import { CartProvider } from '@/providers/cart';
 import { SiteHeader } from '@/components/layout/site-header';
 import { SiteFooter } from '@/components/layout/site-footer';
 import { CompareBar } from '@/components/compare/compare-bar';
+import { WhatsAppButton } from '@/components/marketing/whatsapp-button';
 import './globals.css';
 
 const notoSans = Noto_Sans({
@@ -50,6 +51,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               {children}
               <SiteFooter />
               <CompareBar />
+              <WhatsAppButton />
             </StoreProvider>
           </CartProvider>
         </AuthProvider>

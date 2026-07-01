@@ -4,6 +4,8 @@ import type {
   Paginated,
   ProductCardDto,
   ProductDetailDto,
+  ReviewDto,
+  StoreLocationDto,
 } from '@mobile-planet/types';
 
 const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000';
@@ -46,6 +48,19 @@ export async function fetchProduct(
     revalidate,
   );
   return json?.data ?? null;
+}
+
+export async function fetchReviews(slug: string, revalidate = 120): Promise<ReviewDto[]> {
+  const json = await getJson<{ data: ReviewDto[] }>(
+    `/api/products/${encodeURIComponent(slug)}/reviews`,
+    revalidate,
+  );
+  return json?.data ?? [];
+}
+
+export async function fetchStores(revalidate = 3600): Promise<StoreLocationDto[]> {
+  const json = await getJson<{ data: StoreLocationDto[] }>('/api/stores', revalidate);
+  return json?.data ?? [];
 }
 
 export async function fetchBrands(revalidate = 3600): Promise<BrandDto[]> {

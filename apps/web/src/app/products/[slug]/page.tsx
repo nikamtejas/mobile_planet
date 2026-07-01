@@ -1,13 +1,14 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { fetchProduct, fetchProducts } from '@/lib/api';
+import { fetchProduct, fetchProducts, fetchReviews } from '@/lib/api';
 import { Gallery } from '@/components/pdp/gallery';
 import { VariantSelector } from '@/components/pdp/variant-selector';
 import { EmiCalculator } from '@/components/pdp/emi-calculator';
 import { PincodeCheck } from '@/components/pdp/pincode-check';
 import { SpecsTable } from '@/components/pdp/specs-table';
-import { Reviews } from '@/components/pdp/reviews';
+import { RefurbReport } from '@/components/pdp/refurb-report';
+import { ReviewsSection } from '@/components/pdp/reviews-section';
 import { ConditionBadge } from '@/components/product/condition-badge';
 import { JsonLd } from '@/components/seo/json-ld';
 import { breadcrumbJsonLd, productJsonLd } from '@/lib/seo';
@@ -46,6 +47,7 @@ export default async function ProductPage(props: { params: Promise<{ slug: strin
   const { slug } = await props.params;
   const p = await fetchProduct(slug);
   if (!p) notFound();
+  const reviews = await fetchReviews(slug);
 
   const crumbs = [
     { name: 'Home', url: SITE.url },
@@ -92,13 +94,25 @@ export default async function ProductPage(props: { params: Promise<{ slug: strin
         </div>
       </div>
 
+      {p.refurb && (
+        <section className="mt-12">
+          <h2 className="mb-4 text-lg font-bold">Refurbished quality</h2>
+          <RefurbReport refurb={p.refurb} />
+        </section>
+      )}
+
       <section className="mt-12 grid gap-8 lg:grid-cols-2">
         <div>
           <h2 className="mb-4 text-lg font-bold">Specifications</h2>
           <SpecsTable product={p} />
           <p className="mt-6 text-sm leading-relaxed text-muted-foreground">{p.description}</p>
         </div>
-        <Reviews ratingAvg={p.ratingAvg} ratingCount={p.ratingCount} />
+        <ReviewsSection
+          slug={p.slug}
+          initialReviews={reviews}
+          ratingAvg={p.ratingAvg}
+          ratingCount={p.ratingCount}
+        />
       </section>
     </main>
   );

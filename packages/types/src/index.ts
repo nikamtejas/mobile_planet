@@ -43,10 +43,19 @@ export const productImageSchema = z.object({
 });
 export type ProductImage = z.infer<typeof productImageSchema>;
 
+export const refurbCheckItemSchema = z.object({
+  label: z.string(),
+  category: z.string().optional(),
+  ok: z.boolean(),
+});
+export type RefurbCheckItem = z.infer<typeof refurbCheckItemSchema>;
+
 export const refurbSchema = z.object({
   grade: refurbGradeSchema,
   warrantyDays: z.number().int().positive(),
   checkReport: z.string().optional(),
+  /** Structured 40-point inspection report rendered on the PDP. */
+  checklist: z.array(refurbCheckItemSchema).optional(),
 });
 export type Refurb = z.infer<typeof refurbSchema>;
 
@@ -727,3 +736,74 @@ export interface BuybackPriceRuleDto {
   deductionRules: BuybackDeductionRule[];
   active: boolean;
 }
+
+/* ------------------------------------------------------------------ */
+/* Reviews & ratings                                                  */
+/* ------------------------------------------------------------------ */
+
+export const reviewStatusSchema = z.enum(['pending', 'approved', 'rejected']);
+export type ReviewStatus = z.infer<typeof reviewStatusSchema>;
+
+export const reviewInputSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  title: z.string().trim().max(120).optional(),
+  body: z.string().trim().min(3).max(2000),
+});
+export type ReviewInput = z.infer<typeof reviewInputSchema>;
+
+export const reviewModerateSchema = z.object({ status: z.enum(['approved', 'rejected']) });
+export type ReviewModerate = z.infer<typeof reviewModerateSchema>;
+
+export interface ReviewDto {
+  id: string;
+  rating: number;
+  title?: string;
+  body: string;
+  author: string; // display name (masked)
+  status: ReviewStatus;
+  productSlug?: string;
+  createdAt: string;
+}
+
+export interface ReviewEligibilityDto {
+  canReview: boolean;
+  alreadyReviewed: boolean;
+  reason?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Store locator                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface StoreLocationDto {
+  id: string;
+  name: string;
+  address: string;
+  city: string;
+  state: string;
+  pincode: string;
+  lat: number;
+  lng: number;
+  phone?: string;
+  hours?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Newsletter                                                         */
+/* ------------------------------------------------------------------ */
+
+export const newsletterSchema = z.object({ email: z.string().email() });
+export type NewsletterInput = z.infer<typeof newsletterSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Refurbished intake (admin: accepted buyback -> refurb stock)       */
+/* ------------------------------------------------------------------ */
+
+export const refurbishIntakeSchema = z.object({
+  grade: refurbGradeSchema,
+  warrantyDays: z.number().int().positive().default(180),
+  salePrice: z.number().int().positive(), // paise
+  mrp: z.number().int().positive().optional(),
+  stock: z.number().int().nonnegative().default(1),
+});
+export type RefurbishIntakeInput = z.infer<typeof refurbishIntakeSchema>;

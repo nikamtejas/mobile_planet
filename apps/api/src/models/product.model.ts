@@ -5,11 +5,17 @@ const imageSchema = new Schema(
   { _id: false },
 );
 
+const refurbCheckItemSchema = new Schema(
+  { label: { type: String, required: true }, category: { type: String }, ok: { type: Boolean, required: true } },
+  { _id: false },
+);
+
 const refurbSchema = new Schema(
   {
     grade: { type: String, enum: ['A', 'B', 'C'], required: true },
     warrantyDays: { type: Number, required: true },
     checkReport: { type: String },
+    checklist: { type: [refurbCheckItemSchema], default: undefined },
   },
   { _id: false },
 );

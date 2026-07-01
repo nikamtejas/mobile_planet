@@ -86,6 +86,7 @@ const buybackRequestSchema = new Schema(
       default: 'quoted',
     },
     appliedToOrderId: { type: Schema.Types.ObjectId, ref: 'Order' },
+    refurbishedProductId: { type: Schema.Types.ObjectId, ref: 'Product' },
     timeline: { type: [timelineSchema], default: [] },
   },
   { timestamps: true },

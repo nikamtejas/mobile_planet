@@ -1,0 +1,74 @@
+import type {
+  BrandDto,
+  CategoryDto,
+  Paginated,
+  ProductCardDto,
+  ProductDetailDto,
+} from '@mobile-planet/types';
+
+const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000';
+
+/** Resilient JSON GET — returns null on any failure so builds/SSR never hard-crash. */
+async function getJson<T>(path: string, revalidate: number): Promise<T | null> {
+  try {
+    const res = await fetch(`${BASE}${path}`, { next: { revalidate } });
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+const EMPTY_META = {
+  page: 1,
+  limit: 20,
+  total: 0,
+  totalPages: 0,
+  hasNext: false,
+  hasPrev: false,
+};
+
+export async function fetchProducts(
+  query = '',
+  revalidate = 300,
+): Promise<Paginated<ProductCardDto>> {
+  const qs = query ? `?${query}` : '';
+  const json = await getJson<Paginated<ProductCardDto>>(`/api/products${qs}`, revalidate);
+  return json ?? { data: [], meta: { ...EMPTY_META } };
+}
+
+export async function fetchProduct(
+  slug: string,
+  revalidate = 300,
+): Promise<ProductDetailDto | null> {
+  const json = await getJson<{ data: ProductDetailDto }>(
+    `/api/products/${encodeURIComponent(slug)}`,
+    revalidate,
+  );
+  return json?.data ?? null;
+}
+
+export async function fetchBrands(revalidate = 3600): Promise<BrandDto[]> {
+  const json = await getJson<{ data: BrandDto[] }>('/api/brands', revalidate);
+  return json?.data ?? [];
+}
+
+export async function fetchCategories(revalidate = 3600): Promise<CategoryDto[]> {
+  const json = await getJson<{ data: CategoryDto[] }>('/api/categories', revalidate);
+  return json?.data ?? [];
+}
+
+/** Client-side typeahead (used by the header search box). */
+export async function fetchTypeahead(q: string, signal?: AbortSignal): Promise<ProductCardDto[]> {
+  try {
+    const res = await fetch(
+      `${BASE}/api/search/typeahead?q=${encodeURIComponent(q)}`,
+      signal ? { signal } : undefined,
+    );
+    if (!res.ok) return [];
+    const json = (await res.json()) as { data: ProductCardDto[] };
+    return json.data ?? [];
+  } catch {
+    return [];
+  }
+}

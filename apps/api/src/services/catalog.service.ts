@@ -261,6 +261,18 @@ export async function typeahead(query: TypeaheadQuery): Promise<{ data: ProductC
   return { data: products.map((p) => toCardDto(p, brands.get(String(p.brandId)))) };
 }
 
+/** Public list of brands (for the storefront brand rail / nav). */
+export async function getBrands(): Promise<BrandDto[]> {
+  const brands = (await BrandModel.find().sort({ name: 1 }).lean()) as Lean<Brand>[];
+  return brands.map(toBrandDto);
+}
+
+/** Public list of categories. */
+export async function getCategories(): Promise<CategoryDto[]> {
+  const categories = (await CategoryModel.find().sort({ name: 1 }).lean()) as Lean<Category>[];
+  return categories.map(toCategoryDto);
+}
+
 /* ------------------------------ Admin CRUD ------------------------------ */
 
 export async function createBrand(input: unknown) {

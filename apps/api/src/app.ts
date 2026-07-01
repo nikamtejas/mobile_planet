@@ -9,6 +9,7 @@ import { productsRouter } from './routes/products.route';
 import { authRouter } from './routes/auth.route';
 import { adminRouter } from './routes/admin.route';
 import { searchRouter } from './routes/search.route';
+import { brandsRouter, categoriesRouter } from './routes/taxonomy.route';
 import { catalogAdminRouter } from './routes/catalog-admin.route';
 import { errorHandler, notFound } from './middleware/error';
 
@@ -38,6 +39,8 @@ export function createApp() {
   app.use('/api/admin', adminRouter);
   app.use('/api/products', productsRouter);
   app.use('/api/search', searchRouter);
+  app.use('/api/brands', brandsRouter);
+  app.use('/api/categories', categoriesRouter);
 
   app.use(notFound);
   app.use(errorHandler);

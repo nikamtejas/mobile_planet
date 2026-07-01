@@ -3,27 +3,20 @@
 import dynamic from 'next/dynamic';
 import { useEnhancedVisuals } from '@/hooks/use-enhanced-visuals';
 
-// Code-split: `three` + R3F never enter the initial bundle. ssr:false keeps it out of SSR/LCP.
-const HeroFuturistic = dynamic(() => import('@/components/ui/hero-futuristic'), { ssr: false });
+// Code-split: three + R3F never enter the initial bundle. ssr:false keeps it out of SSR/LCP.
+const HeroPhone3D = dynamic(() => import('@/components/ui/hero-phone-3d'), { ssr: false });
 
 /**
- * Mounts the 3D hero only when it's safe (capable device + textures configured),
- * layered behind the static hero content. Otherwise renders nothing and the
- * static backdrop in <Hero/> is what users (and crawlers) see.
+ * Mounts the 3D phone only when it's safe (capable device, not reduced-motion,
+ * good network), layered over the static poster in <Hero/>. Otherwise renders
+ * nothing and the static poster (LCP-safe, indexable) is what everyone sees.
  */
-export function Hero3DLayer({
-  textureUrl,
-  depthUrl,
-}: {
-  textureUrl?: string | undefined;
-  depthUrl?: string | undefined;
-}) {
+export function Hero3DLayer() {
   const enabled = useEnhancedVisuals();
-  if (!enabled || !textureUrl || !depthUrl) return null;
-
+  if (!enabled) return null;
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 z-0">
-      <HeroFuturistic textureUrl={textureUrl} depthUrl={depthUrl} />
+    <div aria-hidden className="absolute inset-0 z-10">
+      <HeroPhone3D />
     </div>
   );
 }

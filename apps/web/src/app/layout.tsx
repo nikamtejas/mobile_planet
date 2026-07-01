@@ -1,6 +1,11 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { Noto_Sans } from 'next/font/google';
+import { SITE } from '@/lib/site';
+import { StoreProvider } from '@/providers/store';
+import { SiteHeader } from '@/components/layout/site-header';
+import { SiteFooter } from '@/components/layout/site-footer';
+import { CompareBar } from '@/components/compare/compare-bar';
 import './globals.css';
 
 const notoSans = Noto_Sans({
@@ -13,9 +18,20 @@ const notoSans = Noto_Sans({
 const noFlashThemeScript = `(function(){try{var e=localStorage.getItem('theme');var d=e?e==='dark':window.matchMedia('(prefers-color-scheme: dark)').matches;if(d)document.documentElement.classList.add('dark');}catch(e){}})();`;
 
 export const metadata: Metadata = {
-  title: 'Mobile Planet — Buy, Sell & Exchange Phones',
-  description:
-    'New, certified refurbished, and buyback smartphones at honest prices. Fast delivery across India.',
+  metadataBase: new URL(SITE.url),
+  title: {
+    default: `${SITE.name} — Buy, Sell & Exchange Phones`,
+    template: `%s · ${SITE.name}`,
+  },
+  description: SITE.description,
+  openGraph: {
+    type: 'website',
+    siteName: SITE.name,
+    title: `${SITE.name} — Buy, Sell & Exchange Phones`,
+    description: SITE.description,
+    url: SITE.url,
+  },
+  twitter: { card: 'summary_large_image' },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -25,7 +41,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: noFlashThemeScript }} />
       </head>
       <body className="min-h-svh bg-background font-sans text-foreground antialiased">
-        {children}
+        <StoreProvider>
+          <SiteHeader />
+          {children}
+          <SiteFooter />
+          <CompareBar />
+        </StoreProvider>
       </body>
     </html>
   );

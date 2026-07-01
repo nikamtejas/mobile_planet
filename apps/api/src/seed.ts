@@ -126,7 +126,7 @@ async function seed(): Promise<void> {
   const catBySlug = new Map((await CategoryModel.find().lean()).map((c) => [c.slug, c._id]));
 
   let variantCount = 0;
-  for (const p of phones) {
+  for (const [i, p] of phones.entries()) {
     const set: Record<string, unknown> = {
       title: p.name,
       description: `${p.name} — ${p.is5g ? '5G ' : ''}smartphone available at Mobile Planet.`,
@@ -135,6 +135,9 @@ async function seed(): Promise<void> {
       condition: p.condition ?? 'new',
       is5g: p.is5g,
       tags: [p.brand, p.category, p.is5g ? '5g' : '4g'],
+      // Deterministic pseudo-ratings so AggregateRating has real data.
+      ratingAvg: Math.round((4 + ((i * 7) % 9) / 10) * 10) / 10, // 4.0–4.8
+      ratingCount: 25 + ((i * 37) % 470),
     };
     if (p.refurb) set.refurb = p.refurb;
 

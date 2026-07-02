@@ -127,27 +127,56 @@ export function OrderView({ orderId }: { orderId: string }) {
 
       <div className="mt-8 grid gap-6 md:grid-cols-[1fr_320px]">
         <div className="space-y-4">
-          <section className="rounded-xl border border-border bg-card p-4">
-            <h2 className="mb-2 font-semibold">Items</h2>
-            <ul className="space-y-2 text-sm">
-              {order.items.map((it) => (
-                <li key={it.sku} className="flex justify-between gap-4">
-                  <span>
-                    {it.title} <span className="text-muted-foreground">×{it.qty}</span>
-                  </span>
-                  <span className="tabular-nums">{formatInr(it.lineTotal)}</span>
-                </li>
-              ))}
-            </ul>
+          <section className="overflow-hidden rounded-xl border border-border bg-card">
+            <div className="flex items-center justify-between gap-2 border-b border-border p-4">
+              <h2 className="font-semibold">Tax invoice</h2>
+              <span className="text-xs text-muted-foreground">
+                {new Date(order.createdAt).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/50 text-left text-xs uppercase tracking-wide text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-2 font-medium">Product</th>
+                    <th className="px-4 py-2 text-center font-medium">Qty</th>
+                    <th className="px-4 py-2 text-right font-medium">Unit price</th>
+                    <th className="px-4 py-2 text-right font-medium">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {order.items.map((it) => (
+                    <tr key={it.sku} className="border-t border-border align-top">
+                      <td className="px-4 py-3">
+                        <p className="font-medium">{it.title}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {it.brand} · {it.color} · {it.ramGb}GB/{it.storageGb}GB
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 text-center tabular-nums">{it.qty}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">{formatInr(it.unitPrice)}</td>
+                      <td className="px-4 py-3 text-right font-medium tabular-nums">
+                        {formatInr(it.lineTotal)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </section>
           <section className="rounded-xl border border-border bg-card p-4 text-sm">
-            <h2 className="mb-2 font-semibold">Delivery address</h2>
-            <p>
-              {order.address.name} · {order.address.phone}
-              <br />
+            <h2 className="mb-2 font-semibold">Billing &amp; delivery</h2>
+            <p className="font-medium">{order.address.name}</p>
+            <p className="text-muted-foreground">
               {order.address.line1}
               {order.address.line2 ? `, ${order.address.line2}` : ''}, {order.address.city},{' '}
               {order.address.state} - {order.address.pincode}
+              <br />
+              Phone: {order.address.phone}
             </p>
           </section>
         </div>

@@ -18,11 +18,13 @@ import { AddressModel } from '../models/address.model';
 import { UserModel } from '../models/user.model';
 import { CouponModel } from '../models/coupon.model';
 import { clearCart, getOrCreateCart, resolveLines } from './cart.service';
+import { recomputeAggregates } from './catalog.service';
+import { ProductVariantModel } from '../models/product-variant.model';
 import { computeTotals } from './pricing.service';
 import { couponToLike, redeemCoupon, validateCoupon } from './coupon.service';
 import { createRazorpayOrder, publicKeyId, refundPayment } from './razorpay.service';
 import { generateInvoice } from './invoice.service';
-import { notifyOrderConfirmed } from './notification.service';
+import { notifyOrderConfirmed, notifyUserEmail } from './notification.service';
 import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
 
 function genOrderNo(): string {
@@ -31,6 +33,19 @@ function genOrderNo(): string {
 
 /** Invoice + notifications + cart clear. Runs on COD confirm and on webhook-verified payment. */
 async function fulfil(order: OrderDoc, userId: string): Promise<void> {
+  // Decrement inventory for each ordered variant, then refresh product aggregates
+  // (so a variant hitting 0 flips the product's in-stock flag).
+  const affected = new Set<string>();
+  for (const item of order.items) {
+    const v = await ProductVariantModel.findOneAndUpdate(
+      { sku: item.sku },
+      { $inc: { stock: -item.qty } },
+      { new: true },
+    );
+    if (v) affected.add(String(v.productId));
+  }
+  for (const pid of affected) await recomputeAggregates(pid);
+
   try {
     order.invoicePath = await generateInvoice(order);
     await order.save();
@@ -320,6 +335,27 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
   order.status = status;
   order.timeline.push({ status, at: new Date() });
   await order.save();
+  return toOrderDto(order);
+}
+
+/** Mark a COD order as paid once cash is collected. Online orders are settled by
+ * the Razorpay webhook, not here. */
+export async function adminMarkPaid(id: string): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  if (order.paymentMethod !== 'cod') {
+    throw new ApiError(409, 'NOT_COD', 'Only COD orders are marked paid manually; online orders settle via webhook');
+  }
+  if (order.paymentStatus === 'refunded') {
+    throw new ApiError(409, 'ALREADY_REFUNDED', 'This order was refunded');
+  }
+  order.paymentStatus = 'paid';
+  await order.save();
+  const rupees = Math.round(order.totals.total / 100);
+  void notifyUserEmail(
+    String(order.userId),
+    `Payment received — order ${order.orderNo}`,
+    `Hi,\n\nWe've received your Cash-on-Delivery payment of ₹${rupees} for order ${order.orderNo}.\n\nThank you for shopping with Mobile Planet.\n\nView your order: /order/${String(order._id)}\n\n— Mobile Planet`,
+  );
   return toOrderDto(order);
 }
 

@@ -58,7 +58,7 @@ const emptyForm = (phone: string): AddressInput => ({
 
 export function CheckoutView() {
   const { isAuthed, hydrated, user } = useAuth();
-  const { cart, refresh } = useCart();
+  const { cart, refresh, applyCoupon, removeCoupon } = useCart();
   const router = useRouter();
 
   const [addresses, setAddresses] = useState<AddressDto[]>([]);
@@ -70,6 +70,8 @@ export function CheckoutView() {
   const [error, setError] = useState<string | null>(null);
   const [buybacks, setBuybacks] = useState<BuybackRequestDto[]>([]);
   const [selectedBuyback, setSelectedBuyback] = useState('');
+  const [couponCode, setCouponCode] = useState('');
+  const [couponError, setCouponError] = useState<string | null>(null);
 
   useEffect(() => {
     if (hydrated && !isAuthed) router.replace('/login?next=/checkout');
@@ -101,6 +103,17 @@ export function CheckoutView() {
       setError(err instanceof Error ? err.message : 'Could not save address');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const applyCouponHandler = async (e: FormEvent) => {
+    e.preventDefault();
+    setCouponError(null);
+    try {
+      await applyCoupon(couponCode.trim());
+      setCouponCode('');
+    } catch (err) {
+      setCouponError(err instanceof Error ? err.message : 'Invalid coupon');
     }
   };
 
@@ -255,6 +268,41 @@ export function CheckoutView() {
                 </label>
               ))}
             </div>
+          </section>
+
+          <section>
+            <h2 className="mb-3 font-semibold">Have a coupon?</h2>
+            {cart?.totals.couponCode ? (
+              <div className="flex items-center justify-between rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm">
+                <span>
+                  <span className="font-semibold text-primary">{cart.totals.couponCode}</span> applied
+                  {cart.totals.discount > 0 && (
+                    <span className="text-muted-foreground"> · you save {formatInr(cart.totals.discount)}</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void removeCoupon()}
+                  className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-destructive"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={applyCouponHandler} className="flex gap-2">
+                <input
+                  className={cn(inputCls, 'flex-1 uppercase')}
+                  placeholder="Enter coupon code"
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                  aria-label="Coupon code"
+                />
+                <Button type="submit" size="sm" variant="outline" disabled={!couponCode.trim()}>
+                  Apply
+                </Button>
+              </form>
+            )}
+            {couponError && <p className="mt-2 text-sm text-destructive">{couponError}</p>}
           </section>
 
           {buybacks.length > 0 && (

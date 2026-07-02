@@ -45,6 +45,18 @@ const envSchema = z.object({
   SMS_PROVIDER: z.enum(['console', 'msg91', 'twilio']).default('console'),
   GOOGLE_CLIENT_ID: z.string().optional(),
 
+  // Twilio (testing). FROM may be a phone number (+E.164) or a Messaging Service SID (MG…).
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  TWILIO_FROM: z.string().optional(),
+
+  // MSG91 (India / production). Flow API v5 with a DLT-approved template.
+  MSG91_AUTH_KEY: z.string().optional(),
+  MSG91_SENDER_ID: z.string().optional(),
+  MSG91_OTP_TEMPLATE_ID: z.string().optional(),
+  MSG91_OTP_VAR: z.string().default('OTP'), // template variable name for the code
+  MSG91_FLOW_TEMPLATE_ID: z.string().optional(), // generic message template
+
   // Email (verification codes). 'console' logs to the server; 'smtp' sends via a
   // real SMTP server (e.g. Gmail with an app password); 'resend' is a placeholder.
   // Dev surfaces the code in the response only for 'console'.

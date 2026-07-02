@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
 import { ordersAdminApi, getToken } from '@/lib/client-api';
+import { OrderSummary } from '@/components/checkout/order-summary';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatInr } from '@/lib/format';
@@ -44,6 +45,19 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
     setErr(null);
     try {
       await ordersAdminApi.updateStatus(order.id, status);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const markPaid = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await ordersAdminApi.markPaid(order.id);
       onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Failed');
@@ -118,6 +132,10 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
             </div>
           </div>
 
+          <div className="max-w-xs">
+            <OrderSummary totals={order.totals} />
+          </div>
+
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
             <select className={cn(inputCls, 'cursor-pointer')} value={status} onChange={(e) => setStatus(e.target.value as OrderStatus)}>
               {ORDER_STATUSES.map((s) => (
@@ -125,6 +143,11 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
               ))}
             </select>
             <Button type="button" size="sm" onClick={updateStatus} disabled={busy}>Update status</Button>
+            {order.paymentMethod === 'cod' && order.paymentStatus === 'pending' && (
+              <Button type="button" size="sm" variant="outline" onClick={markPaid} disabled={busy}>
+                Mark COD paid
+              </Button>
+            )}
             <button
               type="button"
               onClick={() => void openInvoice(order.id)}

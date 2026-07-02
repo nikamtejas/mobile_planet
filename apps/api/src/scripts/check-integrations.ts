@@ -26,6 +26,30 @@ async function main(): Promise<void> {
     console.error('✗ Email FAILED:', e instanceof Error ? e.message : e);
   }
 
+  // Twilio: verify the credentials by fetching the account (does NOT send an SMS).
+  if (env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN) {
+    try {
+      const res = await fetch(
+        `https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}.json`,
+        {
+          headers: {
+            authorization: `Basic ${Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64')}`,
+          },
+        },
+      );
+      const body = (await res.json()) as { status?: string; friendly_name?: string };
+      if (res.ok) {
+        console.log(
+          `✓ Twilio credentials OK — account "${body.friendly_name ?? ''}" status=${body.status} (SMS_PROVIDER=${env.SMS_PROVIDER}, from=${env.TWILIO_FROM})`,
+        );
+      } else {
+        console.error(`✗ Twilio auth FAILED (${res.status}):`, JSON.stringify(body).slice(0, 200));
+      }
+    } catch (e) {
+      console.error('✗ Twilio check FAILED:', e instanceof Error ? e.message : e);
+    }
+  }
+
   process.exit(0);
 }
 

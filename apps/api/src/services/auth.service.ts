@@ -162,21 +162,29 @@ async function consumeEmailOtp(email: string, code: string): Promise<void> {
 
 export async function requestOtp(mobile: string): Promise<{ mobile: string; devCode?: string }> {
   const normalized = normalizeMobile(mobile);
+  // OTP is a login shortcut for existing accounts only — new users must sign up
+  // first (so we capture their name + email).
+  const user = await UserModel.findOne({ mobile: normalized });
+  if (!user) {
+    throw new ApiError(404, 'NOT_REGISTERED', 'No account found for this mobile. Please sign up first.');
+  }
   const code = await issueMobileOtp(normalized);
   return { mobile: normalized, ...(exposeSmsCode ? { devCode: code } : {}) };
 }
 
 export async function verifyOtp(mobile: string, code: string): Promise<AuthTokens> {
   const normalized = normalizeMobile(mobile);
+
+  const user = await UserModel.findOne({ mobile: normalized });
+  if (!user) {
+    throw new ApiError(404, 'NOT_REGISTERED', 'No account found for this mobile. Please sign up first.');
+  }
+
   await consumeMobileOtp(normalized, code);
-
-  const user = await UserModel.findOneAndUpdate(
-    { mobile: normalized },
-    { $setOnInsert: { mobile: normalized, roles: ['customer'] }, $set: { mobileVerified: true } },
-    { upsert: true, new: true },
-  );
-  if (!user) throw new ApiError(500, 'USER_UPSERT_FAILED', 'Could not create user.');
-
+  if (!user.mobileVerified) {
+    user.mobileVerified = true;
+    await user.save();
+  }
   return issueTokens(user);
 }
 

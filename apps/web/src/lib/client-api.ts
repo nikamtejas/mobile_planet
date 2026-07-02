@@ -329,6 +329,8 @@ export const ordersAdminApi = {
   get: (id: string) => req<{ data: OrderDto }>(`/api/admin/orders/${id}`),
   updateStatus: (id: string, status: string) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/status`, { method: 'PATCH', body: { status } }),
+  markPaid: (id: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/mark-paid`, { method: 'POST' }),
   refund: (id: string, body: { amount?: number; reason?: string }) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/refund`, { method: 'POST', body }),
   invoiceUrl: (id: string) => `${BASE}/api/admin/orders/${id}/invoice`,

@@ -1,10 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  AlertCircle,
   BadgeCheck,
   GitCompareArrows,
   Headset,
@@ -23,7 +22,6 @@ import { useAuth } from '@/providers/auth';
 import { useStore } from '@/providers/store';
 import { orderApi, buybackApi } from '@/lib/client-api';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { BuybackRequestDto, OrderDto } from '@mobile-planet/types';
@@ -70,115 +68,8 @@ function ActionCard({
   );
 }
 
-/**
- * Inline verify-a-channel widget. Reads any dev code stashed at registration,
- * lets the user resend a code, and submits it. On success the parent's `user`
- * updates (channel now verified) so this banner unmounts.
- */
-function VerifyBanner({
-  label,
-  address,
-  storageKey,
-  onSend,
-  onVerify,
-}: {
-  label: 'email' | 'mobile';
-  address: string;
-  storageKey: string;
-  onSend: () => Promise<{ devCode?: string }>;
-  onVerify: (code: string) => Promise<void>;
-}) {
-  const [code, setCode] = useState('');
-  const [devCode, setDevCode] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    try {
-      const c = sessionStorage.getItem(storageKey);
-      if (c) setDevCode(c);
-    } catch {
-      /* ignore */
-    }
-  }, [storageKey]);
-
-  const resend = async () => {
-    setErr(null);
-    setMsg(null);
-    setBusy(true);
-    try {
-      const r = await onSend();
-      setDevCode(r.devCode ?? null);
-      setMsg('A new code has been sent.');
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Could not send code');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    setErr(null);
-    setMsg(null);
-    setBusy(true);
-    void onVerify(code)
-      .then(() => {
-        try {
-          sessionStorage.removeItem(storageKey);
-        } catch {
-          /* ignore */
-        }
-      })
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : 'Invalid code'))
-      .finally(() => setBusy(false));
-  };
-
-  return (
-    <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
-      <div className="flex items-center gap-2">
-        <AlertCircle className="h-4 w-4 text-amber-500" aria-hidden />
-        <p className="text-sm font-semibold">Verify your {label}</p>
-      </div>
-      <p className="mt-1 text-sm text-muted-foreground">
-        Enter the code we sent to <span className="font-medium">{address}</span>.
-      </p>
-      <form onSubmit={submit} className="mt-3 flex flex-wrap items-center gap-2">
-        <input
-          className="h-9 w-32 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          inputMode="numeric"
-          placeholder="6-digit code"
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-          aria-label={`${label} verification code`}
-        />
-        <Button type="submit" size="sm" disabled={busy || code.length < 4}>
-          Verify
-        </Button>
-        <button
-          type="button"
-          onClick={resend}
-          disabled={busy}
-          className="cursor-pointer text-sm font-medium text-accent hover:underline disabled:opacity-50"
-        >
-          Resend code
-        </button>
-      </form>
-      {devCode && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Dev code: <span className="font-mono font-semibold">{devCode}</span>
-        </p>
-      )}
-      {msg && <p className="mt-1 text-xs text-muted-foreground">{msg}</p>}
-      {err && <p className="mt-1 text-xs text-destructive">{err}</p>}
-    </div>
-  );
-}
-
 export function AccountView() {
-  const { user, hydrated, isAuthed, logout, sendEmailCode, verifyEmail, sendMobileCode, verifyMobile } =
-    useAuth();
+  const { user, hydrated, isAuthed, logout } = useAuth();
   const { wishlist, compare, hydrated: storeHydrated } = useStore();
   const router = useRouter();
   const [orders, setOrders] = useState<OrderDto[]>([]);
@@ -247,30 +138,6 @@ export function AccountView() {
           <LogOut className="h-4 w-4" /> Log out
         </button>
       </section>
-
-      {/* Verify email / mobile (shown until each channel is confirmed) */}
-      {((user.mobile && !user.mobileVerified) || (user.email && !user.emailVerified)) && (
-        <section className="mt-4 space-y-3">
-          {user.mobile && !user.mobileVerified && (
-            <VerifyBanner
-              label="mobile"
-              address={user.mobile}
-              storageKey="mp_dev_mobile_code"
-              onSend={sendMobileCode}
-              onVerify={verifyMobile}
-            />
-          )}
-          {user.email && !user.emailVerified && (
-            <VerifyBanner
-              label="email"
-              address={user.email}
-              storageKey="mp_dev_email_code"
-              onSend={sendEmailCode}
-              onVerify={verifyEmail}
-            />
-          )}
-        </section>
-      )}
 
       {/* Staff shortcut */}
       {staff && (

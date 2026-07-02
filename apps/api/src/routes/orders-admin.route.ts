@@ -9,6 +9,7 @@ import { ApiError } from '../utils/errors';
 import {
   adminGetOrder,
   adminListOrders,
+  adminMarkPaid,
   adminUpdateStatus,
   refundOrder,
 } from '../services/order.service';
@@ -51,6 +52,22 @@ ordersAdminRouter.patch(
     }
   },
 );
+
+// Mark a COD order as paid (cash collected). Audited.
+ordersAdminRouter.post('/:id/mark-paid', async (req, res, next) => {
+  try {
+    const dto = await adminMarkPaid(req.params.id as string);
+    await writeAudit({
+      actorId: actorId(res),
+      action: 'order.mark_paid',
+      target: dto.orderNo,
+      meta: { paymentMethod: dto.paymentMethod },
+    });
+    res.json({ data: dto });
+  } catch (err) {
+    next(err);
+  }
+});
 
 ordersAdminRouter.post('/:id/refund', validateBody(refundInputSchema), async (req, res, next) => {
   try {

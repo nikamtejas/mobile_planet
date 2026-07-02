@@ -6,6 +6,7 @@ import {
   passwordLoginSchema,
   refreshSchema,
   registerSchema,
+  staffSignupSchema,
   verifyCodeSchema,
 } from '@mobile-planet/types';
 import type {
@@ -15,12 +16,14 @@ import type {
   PasswordLogin,
   RefreshRequest,
   RegisterInput,
+  StaffSignup,
   VerifyCode,
 } from '@mobile-planet/types';
 import { validateBody } from '../middleware/validate';
 import { requireAuth } from '../middleware/auth';
 import type { AccessTokenPayload } from '../services/token.service';
 import * as authService from '../services/auth.service';
+import { writeAudit } from '../services/audit.service';
 
 export const authRouter = Router();
 
@@ -102,6 +105,24 @@ authRouter.post('/mobile/verify', requireAuth, validateBody(verifyCodeSchema), a
     const auth = res.locals.auth as AccessTokenPayload;
     const { code } = res.locals.validatedBody as VerifyCode;
     res.json({ user: await authService.verifyMobile(auth.sub, code) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Create a staff account (admin/catalog/ops) — authorised by the setup secret
+// key, not a session. Audited. Disabled when ADMIN_SETUP_KEY is unset.
+authRouter.post('/staff-signup', validateBody(staffSignupSchema), async (_req, res, next) => {
+  try {
+    const body = res.locals.validatedBody as StaffSignup;
+    const user = await authService.createStaffWithKey(body);
+    await writeAudit({
+      actorId: user.id,
+      action: 'staff.signup_via_key',
+      target: user.mobile ?? user.email ?? user.id,
+      meta: { role: body.role },
+    });
+    res.status(201).json({ user });
   } catch (err) {
     next(err);
   }

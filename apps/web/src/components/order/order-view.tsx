@@ -73,6 +73,10 @@ export function OrderView({ orderId }: { orderId: string }) {
   const paid = order.paymentStatus === 'paid';
   const awaiting = order.paymentMethod === 'razorpay' && order.paymentStatus === 'pending';
   const currentStep = STEPS.indexOf(order.status as (typeof STEPS)[number]);
+  const isPickup = order.fulfilment?.mode === 'pickup';
+  // For pickup orders the last two stages read better as ready → picked up.
+  const stepLabel = (s: (typeof STEPS)[number]): string =>
+    isPickup ? (s === 'shipped' ? 'ready' : s === 'delivered' ? 'picked up' : s) : s;
 
   return (
     <main id="main" className="container mx-auto max-w-3xl px-4 py-8">
@@ -119,7 +123,7 @@ export function OrderView({ orderId }: { orderId: string }) {
               {i + 1}
             </span>
             <span className={cn('capitalize', i <= currentStep ? 'text-foreground' : 'text-muted-foreground')}>
-              {s}
+              {stepLabel(s)}
             </span>
           </li>
         ))}
@@ -169,15 +173,37 @@ export function OrderView({ orderId }: { orderId: string }) {
             </div>
           </section>
           <section className="rounded-xl border border-border bg-card p-4 text-sm">
-            <h2 className="mb-2 font-semibold">Billing &amp; delivery</h2>
-            <p className="font-medium">{order.address.name}</p>
-            <p className="text-muted-foreground">
-              {order.address.line1}
-              {order.address.line2 ? `, ${order.address.line2}` : ''}, {order.address.city},{' '}
-              {order.address.state} - {order.address.pincode}
-              <br />
-              Phone: {order.address.phone}
-            </p>
+            <h2 className="mb-2 font-semibold">{isPickup ? 'Store pickup' : 'Billing & delivery'}</h2>
+            {isPickup ? (
+              <>
+                <p className="font-medium">{order.fulfilment?.storeName}</p>
+                <p className="text-muted-foreground">
+                  {order.address.line1}, {order.address.city}, {order.address.state} -{' '}
+                  {order.address.pincode}
+                </p>
+                {order.fulfilment?.slot && (
+                  <p className="mt-2">
+                    <span className="rounded bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                      Appointment: {order.fulfilment.slot}
+                    </span>
+                  </p>
+                )}
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Bring a valid ID and this order number to collect your phone.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-medium">{order.address.name}</p>
+                <p className="text-muted-foreground">
+                  {order.address.line1}
+                  {order.address.line2 ? `, ${order.address.line2}` : ''}, {order.address.city},{' '}
+                  {order.address.state} - {order.address.pincode}
+                  <br />
+                  Phone: {order.address.phone}
+                </p>
+              </>
+            )}
           </section>
         </div>
 

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { useCart } from '@/providers/cart';
-import { addressApi, buybackApi, orderApi } from '@/lib/client-api';
+import { addressApi, buybackApi, orderApi, pickupApi } from '@/lib/client-api';
 import { OrderSummary } from './order-summary';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
@@ -16,6 +16,7 @@ import type {
   BuybackRequestDto,
   OrderTotals,
   PaymentMethod,
+  PickupOptionsDto,
 } from '@mobile-planet/types';
 
 interface RazorpayOptions {
@@ -73,6 +74,14 @@ export function CheckoutView() {
   const [couponCode, setCouponCode] = useState('');
   const [couponError, setCouponError] = useState<string | null>(null);
 
+  // Fulfilment: courier delivery vs in-store pickup with an appointment.
+  const [fulfilMode, setFulfilMode] = useState<'delivery' | 'pickup'>('delivery');
+  const [pickupPincode, setPickupPincode] = useState('');
+  const [pickupOptions, setPickupOptions] = useState<PickupOptionsDto | null>(null);
+  const [pickupStoreId, setPickupStoreId] = useState('');
+  const [pickupSlot, setPickupSlot] = useState('');
+  const [pickupLoading, setPickupLoading] = useState(false);
+
   useEffect(() => {
     if (hydrated && !isAuthed) router.replace('/login?next=/checkout');
   }, [hydrated, isAuthed, router]);
@@ -82,7 +91,10 @@ export function CheckoutView() {
     void addressApi.list().then((r) => {
       setAddresses(r.data);
       const def = r.data.find((a) => a.isDefault) ?? r.data[0];
-      if (def) setSelected(def.id);
+      if (def) {
+        setSelected(def.id);
+        setPickupPincode((p) => p || def.pincode); // prefill the store finder
+      }
       if (r.data.length === 0) setShowForm(true);
     });
     void buybackApi.applicable().then((r) => setBuybacks(r.data));
@@ -117,16 +129,40 @@ export function CheckoutView() {
     }
   };
 
+  const findStores = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!cart || cart.items.length === 0) return;
+    setPickupLoading(true);
+    setError(null);
+    try {
+      const r = await pickupApi(pickupPincode, cart.items.map((i) => i.sku));
+      setPickupOptions(r.data);
+      const firstAvailable = r.data.stores.find((s) => s.available);
+      setPickupStoreId(firstAvailable?.store.id ?? '');
+      setPickupSlot('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not find stores');
+    } finally {
+      setPickupLoading(false);
+    }
+  };
+
   const placeOrder = async () => {
-    if (!selected) {
+    if (fulfilMode === 'delivery' && !selected) {
       setError('Please select a delivery address');
+      return;
+    }
+    if (fulfilMode === 'pickup' && (!pickupStoreId || !pickupSlot)) {
+      setError('Pick a store and an appointment slot');
       return;
     }
     setBusy(true);
     setError(null);
     try {
       const { data: order } = await orderApi.create({
-        addressId: selected,
+        ...(fulfilMode === 'pickup'
+          ? { pickup: { storeId: pickupStoreId, slot: pickupSlot } }
+          : { addressId: selected }),
         paymentMethod: method,
         ...(selectedBuyback ? { buybackRequestId: selectedBuyback } : {}),
       });
@@ -191,6 +227,129 @@ export function CheckoutView() {
       <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
           <section>
+            <h2 className="mb-3 font-semibold">How would you like to get it?</h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(
+                [
+                  { mode: 'delivery', title: 'Home delivery', desc: 'Courier to your address' },
+                  { mode: 'pickup', title: 'Store pickup', desc: 'Collect at a nearby store' },
+                ] as const
+              ).map((opt) => (
+                <label
+                  key={opt.mode}
+                  className={cn(
+                    'flex cursor-pointer items-start gap-3 rounded-lg border p-3',
+                    fulfilMode === opt.mode ? 'border-primary bg-primary/5' : 'border-border',
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="fulfil"
+                    className="mt-1 cursor-pointer accent-[hsl(var(--primary))]"
+                    checked={fulfilMode === opt.mode}
+                    onChange={() => setFulfilMode(opt.mode)}
+                  />
+                  <span className="text-sm">
+                    <span className="font-semibold">{opt.title}</span>
+                    <br />
+                    <span className="text-muted-foreground">{opt.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </section>
+
+          {fulfilMode === 'pickup' && (
+            <section>
+              <h2 className="mb-3 font-semibold">Pick a store</h2>
+              <form onSubmit={findStores} className="flex gap-2">
+                <input
+                  className={cn(inputCls, 'w-40')}
+                  inputMode="numeric"
+                  placeholder="Your pincode"
+                  value={pickupPincode}
+                  onChange={(e) => setPickupPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  aria-label="Pincode"
+                />
+                <Button type="submit" size="sm" variant="outline" disabled={pickupLoading || pickupPincode.length !== 6}>
+                  {pickupLoading ? 'Searching…' : 'Find stores'}
+                </Button>
+              </form>
+
+              {pickupOptions && (
+                <div className="mt-3 space-y-2">
+                  {pickupOptions.stores.map(({ store, available, unavailableSkus }) => (
+                    <label
+                      key={store.id}
+                      className={cn(
+                        'flex items-start gap-3 rounded-lg border p-3',
+                        !available && 'opacity-60',
+                        available && 'cursor-pointer',
+                        pickupStoreId === store.id ? 'border-primary bg-primary/5' : 'border-border',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="pickupStore"
+                        className="mt-1 cursor-pointer accent-[hsl(var(--primary))]"
+                        disabled={!available}
+                        checked={pickupStoreId === store.id}
+                        onChange={() => setPickupStoreId(store.id)}
+                      />
+                      <span className="min-w-0 flex-1 text-sm">
+                        <span className="font-semibold">{store.name}</span>
+                        <br />
+                        <span className="text-muted-foreground">
+                          {store.address}, {store.city} - {store.pincode}
+                          {store.hours ? ` · ${store.hours}` : ''}
+                        </span>
+                      </span>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded px-2 py-0.5 text-xs font-medium',
+                          available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {available
+                          ? 'Available'
+                          : `${unavailableSkus.length} item${unavailableSkus.length > 1 ? 's' : ''} unavailable`}
+                      </span>
+                    </label>
+                  ))}
+                  {pickupOptions.stores.every((s) => !s.available) && (
+                    <p className="text-sm text-muted-foreground">
+                      No store has all your items in stock — try home delivery instead.
+                    </p>
+                  )}
+
+                  {pickupStoreId && (
+                    <div className="pt-2">
+                      <p className="mb-1 text-sm font-medium">Pickup appointment</p>
+                      <select
+                        className={cn(inputCls, 'cursor-pointer sm:max-w-xs')}
+                        value={pickupSlot}
+                        onChange={(e) => setPickupSlot(e.target.value)}
+                        aria-label="Appointment slot"
+                      >
+                        <option value="">Choose a slot…</option>
+                        {pickupOptions.slots.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Bring a valid ID and your order number to collect the phone.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {fulfilMode === 'delivery' && (
+          <section>
             <h2 className="mb-3 font-semibold">Delivery address</h2>
             <div className="space-y-2">
               {addresses.map((a) => (
@@ -245,6 +404,7 @@ export function CheckoutView() {
               </button>
             )}
           </section>
+          )}
 
           <section>
             <h2 className="mb-3 font-semibold">Payment method</h2>

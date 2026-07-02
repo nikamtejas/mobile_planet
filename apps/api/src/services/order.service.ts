@@ -26,6 +26,8 @@ import { createRazorpayOrder, publicKeyId, refundPayment } from './razorpay.serv
 import { generateInvoice } from './invoice.service';
 import { notifyOrderConfirmed, notifyUserEmail } from './notification.service';
 import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
+import { assertStoreStock, consumeStoreStock } from './store.service';
+import { StoreLocationModel } from '../models/store-location.model';
 
 function genOrderNo(): string {
   return `MP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -46,6 +48,14 @@ async function fulfil(order: OrderDoc, userId: string): Promise<void> {
   }
   for (const pid of affected) await recomputeAggregates(pid);
 
+  // Pickup orders also consume the chosen store's shelf stock.
+  if (order.fulfilment?.mode === 'pickup' && order.fulfilment.storeId) {
+    await consumeStoreStock(
+      String(order.fulfilment.storeId),
+      order.items.map((i) => ({ sku: i.sku, qty: i.qty })),
+    );
+  }
+
   try {
     order.invoicePath = await generateInvoice(order);
     await order.save();
@@ -61,8 +71,48 @@ export async function createOrder(
   userId: string,
   input: CreateOrderInput,
 ): Promise<{ order: OrderDoc; razorpay?: RazorpayHandoff }> {
-  const address = await AddressModel.findOne({ _id: input.addressId, userId });
-  if (!address) throw new ApiError(404, 'ADDRESS_NOT_FOUND', 'Delivery address not found');
+  // Fulfilment: courier delivery to a saved address, OR in-store pickup at an
+  // appointment slot. For pickup the store's address becomes the billing/GST
+  // address (the sale happens in that state).
+  const pickupStore = input.pickup
+    ? await StoreLocationModel.findById(input.pickup.storeId).lean()
+    : null;
+  if (input.pickup && !pickupStore) {
+    throw new ApiError(404, 'STORE_NOT_FOUND', 'Pickup store not found');
+  }
+
+  let addressSnapshot: {
+    name: string;
+    phone: string;
+    line1: string;
+    line2?: string;
+    city: string;
+    state: string;
+    pincode: string;
+  };
+  if (pickupStore) {
+    const user = await UserModel.findById(userId).lean();
+    addressSnapshot = {
+      name: user?.name ?? 'Customer',
+      phone: user?.mobile ?? pickupStore.phone ?? '0000000000',
+      line1: pickupStore.address,
+      city: pickupStore.city,
+      state: pickupStore.state,
+      pincode: pickupStore.pincode,
+    };
+  } else {
+    const address = await AddressModel.findOne({ _id: input.addressId, userId });
+    if (!address) throw new ApiError(404, 'ADDRESS_NOT_FOUND', 'Delivery address not found');
+    addressSnapshot = {
+      name: address.name,
+      phone: address.phone,
+      line1: address.line1,
+      ...(address.line2 ? { line2: address.line2 } : {}),
+      city: address.city,
+      state: address.state,
+      pincode: address.pincode,
+    };
+  }
 
   const owner = `user:${userId}`;
   const cart = await getOrCreateCart(owner);
@@ -71,6 +121,8 @@ export async function createOrder(
   for (const l of lines) {
     if (!l.inStock) throw new ApiError(409, 'OUT_OF_STOCK', `${l.title} is out of stock`);
   }
+  // Pickup must be fulfillable from that store's own shelf stock.
+  if (pickupStore) await assertStoreStock(String(pickupStore._id), lines);
 
   const subtotal = lines.reduce((s, l) => s + l.lineTotal, 0);
   const code = input.couponCode ?? cart.couponCode ?? undefined;
@@ -84,7 +136,7 @@ export async function createOrder(
   const totals = computeTotals({
     subtotal,
     coupon: couponDoc ? couponToLike(couponDoc) : null,
-    deliveryState: address.state,
+    deliveryState: addressSnapshot.state,
     buybackAdjustment: buyback?.amount ?? 0,
   });
 
@@ -103,15 +155,15 @@ export async function createOrder(
       qty: l.qty,
       lineTotal: l.lineTotal,
     })),
-    address: {
-      name: address.name,
-      phone: address.phone,
-      line1: address.line1,
-      ...(address.line2 ? { line2: address.line2 } : {}),
-      city: address.city,
-      state: address.state,
-      pincode: address.pincode,
-    },
+    address: addressSnapshot,
+    fulfilment: pickupStore
+      ? {
+          mode: 'pickup',
+          storeId: pickupStore._id,
+          storeName: pickupStore.name,
+          slot: input.pickup!.slot,
+        }
+      : { mode: 'delivery' },
     totals,
     paymentMethod: input.paymentMethod,
     paymentStatus: 'pending',
@@ -217,6 +269,12 @@ export function toOrderDto(order: OrderDoc, extras: ToDtoExtras = {}): OrderDto 
       lineTotal: it.lineTotal,
     })),
     address,
+    fulfilment: {
+      mode: (order.fulfilment?.mode ?? 'delivery') as 'delivery' | 'pickup',
+      ...(order.fulfilment?.storeId ? { storeId: String(order.fulfilment.storeId) } : {}),
+      ...(order.fulfilment?.storeName ? { storeName: order.fulfilment.storeName } : {}),
+      ...(order.fulfilment?.slot ? { slot: order.fulfilment.slot } : {}),
+    },
     totals: {
       subtotal: t.subtotal,
       discount: t.discount ?? 0,

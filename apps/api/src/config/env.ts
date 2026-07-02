@@ -78,6 +78,12 @@ const envSchema = z.object({
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
 
+  // Company identity (printed on invoices). Override with the real values.
+  STORE_LEGAL_NAME: z.string().default('Mobile Planet'),
+  STORE_GSTIN: z.string().default('27AAAAA0000A1Z5'),
+  STORE_ADDRESS: z.string().default('Shop 12, Lane 5, Koregaon Park, Pune, Maharashtra - 411001'),
+  STORE_CONTACT: z.string().default('+91 20 4123 4567 | support@mobileplanet.in'),
+
   // Tax / fulfilment
   STORE_STATE: z.string().default('Maharashtra'),
   GST_RATE: z.coerce.number().nonnegative().default(18), // percent, GST-inclusive pricing
@@ -90,6 +96,10 @@ const envSchema = z.object({
 
   // Seed
   SEED_ADMIN_MOBILE: z.string().default('+919999900000'),
+
+  // Secret key that authorises creating staff accounts (admin/catalog/ops) via
+  // /api/auth/staff-signup and the /admin-setup page. Unset → feature disabled.
+  ADMIN_SETUP_KEY: z.string().min(12).optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

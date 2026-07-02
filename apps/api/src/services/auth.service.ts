@@ -1,9 +1,11 @@
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type {
   AuthTokens,
   AuthTokensWithDev,
   RegisterInput,
   Role,
+  StaffSignup,
   UserDto,
 } from '@mobile-planet/types';
 import { env } from '../config/env';
@@ -240,6 +242,46 @@ export async function loginWithPassword(identifier: string, password: string): P
     throw new ApiError(401, 'INVALID_CREDENTIALS', 'Incorrect email/mobile or password.');
   }
   return issueTokens(user);
+}
+
+/* --------------------- Staff signup (secret key) --------------------- */
+
+/**
+ * Create a staff account (admin/catalog/ops) authorised by ADMIN_SETUP_KEY.
+ * If an account with that mobile/email already exists, the role is added to it
+ * (password untouched); otherwise a fresh, pre-verified account is created.
+ */
+export async function createStaffWithKey(input: StaffSignup): Promise<UserDto> {
+  if (!env.ADMIN_SETUP_KEY) {
+    throw new ApiError(503, 'SETUP_DISABLED', 'Staff signup is not configured on this server.');
+  }
+  const given = Buffer.from(input.secretKey);
+  const expected = Buffer.from(env.ADMIN_SETUP_KEY);
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    throw new ApiError(401, 'BAD_SETUP_KEY', 'Invalid secret key.');
+  }
+
+  const mobile = normalizeMobile(input.mobile);
+  const email = input.email.toLowerCase().trim();
+
+  let user = await UserModel.findOne({ $or: [{ mobile }, { email }] });
+  if (user) {
+    // Existing account → grant the role, keep credentials as they are.
+    const roles = new Set<Role>([...(user.roles as Role[]), input.role]);
+    user.roles = [...roles];
+    await user.save();
+  } else {
+    user = await UserModel.create({
+      name: input.name,
+      email,
+      mobile,
+      passwordHash: await bcrypt.hash(input.password, BCRYPT_ROUNDS),
+      roles: [input.role, 'customer'],
+      mobileVerified: true, // staff accounts are created pre-verified
+      emailVerified: true,
+    });
+  }
+  return toUserDto(user);
 }
 
 /* --------------------- Email / mobile verification --------------------- */

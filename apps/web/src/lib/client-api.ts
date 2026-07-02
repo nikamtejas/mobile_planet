@@ -29,6 +29,7 @@ import type {
   ImportReport,
   OrderDto,
   Paginated,
+  PickupOptionsDto,
   ProductCardDto,
   ProductDetailDto,
   ProductInput,
@@ -37,8 +38,10 @@ import type {
   ReviewEligibilityDto,
   ReviewInput,
   ServiceabilityDto,
+  StaffSignup,
   StoreInput,
   StoreLocationDto,
+  StoreStockDto,
   SupportThreadDto,
   SupportThreadSummaryDto,
   UserDto,
@@ -145,6 +148,8 @@ export const authApi = {
   sendMobileCode: () => req<{ mobile: string; devCode?: string }>('/api/auth/mobile/send', { method: 'POST' }),
   verifyMobile: (code: string) =>
     req<{ user: UserDto }>('/api/auth/mobile/verify', { method: 'POST', body: { code } }),
+  staffSignup: (body: StaffSignup) =>
+    req<{ user: UserDto }>('/api/auth/staff-signup', { method: 'POST', body }),
   me: () => req<{ user: UserDto }>('/api/auth/me'),
 };
 
@@ -247,6 +252,12 @@ export const reviewsAdminApi = {
 
 export const storeApi = (q?: string) =>
   req<{ data: StoreLocationDto[] }>(`/api/stores${q ? `?q=${encodeURIComponent(q)}` : ''}`);
+
+/** Store-pickup finder: stores ranked by pincode with availability for the SKUs. */
+export const pickupApi = (pincode: string, skus: string[]) =>
+  req<{ data: PickupOptionsDto }>(
+    `/api/stores/pickup?pincode=${encodeURIComponent(pincode)}&skus=${encodeURIComponent(skus.join(','))}`,
+  );
 
 export const newsletterApi = (email: string) =>
   req<{ ok: boolean }>('/api/newsletter/subscribe', { method: 'POST', body: { email } });
@@ -353,6 +364,12 @@ export const storesAdminApi = {
   update: (id: string, body: Partial<StoreInput>) =>
     req<{ data: StoreLocationDto }>(`/api/admin/stores/${id}`, { method: 'PATCH', body }),
   remove: (id: string) => req<void>(`/api/admin/stores/${id}`, { method: 'DELETE' }),
+  listStock: (id: string) => req<{ data: StoreStockDto[] }>(`/api/admin/stores/${id}/stock`),
+  setStock: (id: string, sku: string, stock: number) =>
+    req<{ data: StoreStockDto }>(`/api/admin/stores/${id}/stock`, {
+      method: 'PUT',
+      body: { sku, stock },
+    }),
 };
 
 export const cmsAdminApi = {

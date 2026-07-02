@@ -11,6 +11,7 @@ import { ProductVariantModel } from './models/product-variant.model';
 import { CouponModel } from './models/coupon.model';
 import { BuybackPriceRuleModel } from './models/buyback-price-rule.model';
 import { StoreLocationModel } from './models/store-location.model';
+import { StoreStockModel } from './models/store-stock.model';
 import { BannerModel } from './models/banner.model';
 import { CmsSectionModel } from './models/cms-section.model';
 import { buildRefurbChecklist } from './services/refurb-checklist';
@@ -271,6 +272,24 @@ async function seed(): Promise<void> {
   for (const s of stores) {
     await StoreLocationModel.findOneAndUpdate({ name: s.name }, { $set: s }, { upsert: true });
   }
+
+  // Per-store pickup stock: deterministic 0–3 units per store × variant so the
+  // pickup finder shows realistic variety (some stores lack some phones).
+  const storeDocs = await StoreLocationModel.find({}).lean();
+  const allVariants = await ProductVariantModel.find({}, 'sku').lean();
+  let storeStockRows = 0;
+  for (const st of storeDocs) {
+    for (const v of allVariants) {
+      const hash = [...`${st.name}:${v.sku}`].reduce((a, c) => a + c.charCodeAt(0), 0);
+      await StoreStockModel.findOneAndUpdate(
+        { storeId: st._id, sku: v.sku },
+        { $set: { stock: hash % 4 } },
+        { upsert: true },
+      );
+      storeStockRows++;
+    }
+  }
+
   for (const b of banners) {
     await BannerModel.findOneAndUpdate({ title: b.title }, { $set: b }, { upsert: true });
   }
@@ -306,7 +325,7 @@ async function seed(): Promise<void> {
   console.log(`✓ Products: ${phones.length} (variants: ${variantCount})`);
   console.log(`✓ Buyback price rules: ${ruleCount}`);
   console.log(`✓ Coupons: ${coupons.map((c) => c.code).join(', ')}`);
-  console.log(`✓ Stores: ${stores.length}`);
+  console.log(`✓ Stores: ${stores.length} (pickup stock rows: ${storeStockRows})`);
   console.log(`✓ Banners: ${banners.length}`);
   console.log(`✓ CMS sections: ${cmsSections.length}`);
   console.log(`✓ Admin: ${admin?.mobile ?? adminMobile}`);

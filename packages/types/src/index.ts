@@ -365,6 +365,20 @@ export const verifyCodeSchema = z.object({
 });
 export type VerifyCode = z.infer<typeof verifyCodeSchema>;
 
+/** Staff creation via the setup secret key (admin bootstrap page). */
+export const staffRoleSchema = z.enum(['admin', 'catalog', 'ops']);
+export type StaffRole = z.infer<typeof staffRoleSchema>;
+
+export const staffSignupSchema = z.object({
+  secretKey: z.string().min(1, 'Enter the secret key'),
+  name: nameSchema,
+  email: emailSchema,
+  mobile: indianMobileSchema,
+  password: passwordSchema,
+  role: staffRoleSchema,
+});
+export type StaffSignup = z.infer<typeof staffSignupSchema>;
+
 /** Safe user representation returned to clients (never includes secrets). */
 export const userDtoSchema = z.object({
   id: z.string(),
@@ -534,13 +548,35 @@ export const orderStatusSchema = z.enum([
 ]);
 export type OrderStatus = z.infer<typeof orderStatusSchema>;
 
-export const createOrderSchema = z.object({
-  addressId: z.string().min(1),
-  paymentMethod: paymentMethodSchema,
-  couponCode: z.string().trim().optional(),
-  buybackRequestId: z.string().optional(), // apply a trade-in credit
+/** Store pickup: which store to collect from and the appointment slot. */
+export const orderPickupSchema = z.object({
+  storeId: z.string().min(1),
+  slot: z.string().trim().min(1, 'Pick an appointment slot'),
 });
+export type OrderPickupInput = z.infer<typeof orderPickupSchema>;
+
+export const createOrderSchema = z
+  .object({
+    addressId: z.string().min(1).optional(),
+    paymentMethod: paymentMethodSchema,
+    couponCode: z.string().trim().optional(),
+    buybackRequestId: z.string().optional(), // apply a trade-in credit
+    pickup: orderPickupSchema.optional(), // in-store pickup instead of delivery
+  })
+  .refine((o) => Boolean(o.addressId) || Boolean(o.pickup), {
+    message: 'Provide a delivery address or choose store pickup',
+    path: ['addressId'],
+  });
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
+
+export type OrderFulfilmentMode = 'delivery' | 'pickup';
+
+export interface OrderFulfilmentDto {
+  mode: OrderFulfilmentMode;
+  storeId?: string;
+  storeName?: string;
+  slot?: string;
+}
 
 export interface OrderItemDto {
   sku: string;
@@ -582,6 +618,7 @@ export interface OrderDto {
   paymentStatus: PaymentStatus;
   items: OrderItemDto[];
   address: AddressDto;
+  fulfilment?: OrderFulfilmentDto;
   totals: OrderTotals;
   timeline: OrderTimelineEntry[];
   invoiceUrl?: string;
@@ -850,6 +887,33 @@ export interface StoreLocationDto {
   phone?: string;
   hours?: string;
 }
+
+/** Store-pickup finder: a store ranked by pincode proximity, with availability
+ * for the requested SKUs. `unavailableSkus` lists what that store lacks. */
+export interface PickupStoreDto {
+  store: StoreLocationDto;
+  available: boolean;
+  unavailableSkus: string[];
+}
+
+export interface PickupOptionsDto {
+  pincode: string;
+  stores: PickupStoreDto[];
+  /** Appointment windows over the next few days, e.g. "Fri, 4 Jul · 11:00 AM – 1:00 PM". */
+  slots: string[];
+}
+
+/** Admin: per-store pickup inventory row. */
+export interface StoreStockDto {
+  sku: string;
+  stock: number;
+}
+
+export const storeStockSetSchema = z.object({
+  sku: z.string().trim().min(1),
+  stock: z.number().int().min(0),
+});
+export type StoreStockSet = z.infer<typeof storeStockSetSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Newsletter                                                         */

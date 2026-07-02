@@ -1,11 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { PackageSearch, Trash2 } from 'lucide-react';
 import { storesAdminApi } from '@/lib/client-api';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import type { StoreInput, StoreLocationDto } from '@mobile-planet/types';
+import type { StoreInput, StoreLocationDto, StoreStockDto } from '@mobile-planet/types';
 
 const inputCls =
   'h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -67,8 +67,90 @@ function StoreForm({
   );
 }
 
+/** Per-store pickup inventory editor: set stock by SKU, edit existing rows. */
+function StockPanel({ storeId }: { storeId: string }) {
+  const [rows, setRows] = useState<StoreStockDto[] | null>(null);
+  const [sku, setSku] = useState('');
+  const [qty, setQty] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const load = useCallback(
+    () => storesAdminApi.listStock(storeId).then((r) => setRows(r.data)),
+    [storeId],
+  );
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const set = async (skuValue: string, stockValue: number) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await storesAdminApi.setStock(storeId, skuValue, stockValue);
+      await load();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const add = (e: FormEvent) => {
+    e.preventDefault();
+    if (!sku.trim() || qty === '') return;
+    void set(sku.trim().toUpperCase(), Number(qty)).then(() => {
+      setSku('');
+      setQty('');
+    });
+  };
+
+  return (
+    <div className="mt-3 space-y-2 border-t border-border pt-3">
+      <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        Pickup stock (by SKU)
+      </p>
+      <form onSubmit={add} className="flex flex-wrap gap-2">
+        <input className={cn(inputCls, 'w-40 uppercase')} placeholder="SKU" value={sku} onChange={(e) => setSku(e.target.value)} />
+        <input className={cn(inputCls, 'w-20')} inputMode="numeric" placeholder="Qty" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ''))} />
+        <Button type="submit" size="sm" variant="outline" disabled={busy || !sku.trim() || qty === ''}>
+          Set
+        </Button>
+      </form>
+      {rows === null ? (
+        <p className="text-xs text-muted-foreground">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No pickup stock configured yet.</p>
+      ) : (
+        <ul className="grid gap-1 sm:grid-cols-2">
+          {rows.map((r) => (
+            <li key={r.sku} className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1 text-xs">
+              <span className="truncate font-mono">{r.sku}</span>
+              <span className="flex items-center gap-1">
+                <input
+                  className="h-6 w-14 rounded border border-input bg-background px-1 text-right text-xs"
+                  inputMode="numeric"
+                  defaultValue={String(r.stock)}
+                  onBlur={(e) => {
+                    const v = Number(e.target.value.replace(/\D/g, '') || '0');
+                    if (v !== r.stock) void set(r.sku, v);
+                  }}
+                  aria-label={`Stock for ${r.sku}`}
+                />
+                units
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <p className="text-xs text-destructive">{err}</p>}
+    </div>
+  );
+}
+
 function StoreRow({ s, onChanged }: { s: StoreLocationDto; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
+  const [showStock, setShowStock] = useState(false);
   const remove = async () => { if (confirm(`Delete ${s.name}?`)) { await storesAdminApi.remove(s.id); onChanged(); } };
 
   if (editing) {
@@ -85,20 +167,26 @@ function StoreRow({ s, onChanged }: { s: StoreLocationDto; onChanged: () => void
   }
 
   return (
-    <li className="flex items-start justify-between gap-3 rounded-lg border border-border bg-card p-3 text-sm">
-      <div>
-        <p className="font-semibold">{s.name}</p>
-        <p className="text-muted-foreground">{s.address}, {s.city}, {s.state} {s.pincode}</p>
-        <p className="text-xs text-muted-foreground">
-          {s.lat.toFixed(4)}, {s.lng.toFixed(4)}{s.phone ? ` · ${s.phone}` : ''}{s.hours ? ` · ${s.hours}` : ''}
-        </p>
+    <li className="rounded-lg border border-border bg-card p-3 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="font-semibold">{s.name}</p>
+          <p className="text-muted-foreground">{s.address}, {s.city}, {s.state} {s.pincode}</p>
+          <p className="text-xs text-muted-foreground">
+            {s.lat.toFixed(4)}, {s.lng.toFixed(4)}{s.phone ? ` · ${s.phone}` : ''}{s.hours ? ` · ${s.hours}` : ''}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => setShowStock((v) => !v)}>
+            <PackageSearch className="h-4 w-4" /> {showStock ? 'Hide stock' : 'Stock'}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)}>Edit</Button>
+          <button type="button" onClick={remove} aria-label="Delete" className="text-muted-foreground hover:text-destructive">
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)}>Edit</Button>
-        <button type="button" onClick={remove} aria-label="Delete" className="text-muted-foreground hover:text-destructive">
-          <Trash2 className="h-4 w-4" />
-        </button>
-      </div>
+      {showStock && <StockPanel storeId={s.id} />}
     </li>
   );
 }

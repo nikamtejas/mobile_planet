@@ -98,6 +98,7 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
         </div>
         <span className="text-sm font-semibold">{formatInr(order.totals.total)}</span>
         <span className="text-xs uppercase text-muted-foreground">{order.paymentMethod}</span>
+        {order.fulfilment?.mode === 'pickup' && <Badge variant="accent">pickup</Badge>}
         {payBadge(order.paymentStatus)}
         <Badge variant="outline">{order.status}</Badge>
         {order.refund && order.refund.status !== 'none' && (
@@ -120,7 +121,15 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
               </ul>
             </div>
             <div>
-              <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Ship to</p>
+              <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
+                {order.fulfilment?.mode === 'pickup' ? 'Pickup at' : 'Ship to'}
+              </p>
+              {order.fulfilment?.mode === 'pickup' && (
+                <p className="font-medium">
+                  {order.fulfilment.storeName}
+                  {order.fulfilment.slot ? ` · ${order.fulfilment.slot}` : ''}
+                </p>
+              )}
               <p className="text-muted-foreground">
                 {order.address.name}, {order.address.phone}
                 <br />

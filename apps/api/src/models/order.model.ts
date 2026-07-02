@@ -29,6 +29,17 @@ const addressSnapshotSchema = new Schema(
   { _id: false },
 );
 
+/** How the order is fulfilled: courier delivery (default) or in-store pickup. */
+const fulfilmentSchema = new Schema(
+  {
+    mode: { type: String, enum: ['delivery', 'pickup'], default: 'delivery' },
+    storeId: { type: Schema.Types.ObjectId, ref: 'StoreLocation' },
+    storeName: { type: String },
+    slot: { type: String }, // appointment window, e.g. "Fri, 4 Jul · 11:00 AM – 1:00 PM"
+  },
+  { _id: false },
+);
+
 const totalsSchema = new Schema(
   {
     subtotal: { type: Number, required: true },
@@ -65,6 +76,7 @@ const orderSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     items: { type: [orderItemSchema], required: true },
     address: { type: addressSnapshotSchema, required: true },
+    fulfilment: { type: fulfilmentSchema, default: () => ({ mode: 'delivery' }) },
     totals: { type: totalsSchema, required: true },
 
     paymentMethod: { type: String, enum: ['cod', 'razorpay'], required: true },

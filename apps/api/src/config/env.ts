@@ -32,7 +32,7 @@ const envSchema = z.object({
   // JWT
   JWT_ACCESS_SECRET: z.string().min(16, 'JWT_ACCESS_SECRET must be at least 16 chars'),
   JWT_REFRESH_SECRET: z.string().min(16, 'JWT_REFRESH_SECRET must be at least 16 chars'),
-  JWT_ACCESS_TTL: z.coerce.number().int().positive().default(900), // 15m
+  JWT_ACCESS_TTL: z.coerce.number().int().positive().default(259_200), // 3d
   JWT_REFRESH_TTL: z.coerce.number().int().positive().default(2_592_000), // 30d
 
   // OTP
@@ -100,6 +100,9 @@ const envSchema = z.object({
   // Secret key that authorises creating staff accounts (admin/catalog/ops) via
   // /api/auth/staff-signup and the /admin-setup page. Unset → feature disabled.
   ADMIN_SETUP_KEY: z.string().min(12).optional(),
+
+  // Observability: Sentry error tracking (unset → disabled).
+  SENTRY_DSN: z.string().url().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

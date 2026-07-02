@@ -23,7 +23,8 @@ export function ProductCard({ product }: { product: ProductCardDto }) {
             <span className="text-xs font-medium text-muted-foreground">{product.brand}</span>
             <ConditionBadge condition={product.condition} grade={product.refurbGrade} />
           </div>
-          <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{product.title}</h3>
+          {/* h2 keeps heading order valid wherever cards appear (after a page h1 or section h2). */}
+          <h2 className="line-clamp-2 text-sm font-semibold leading-snug">{product.title}</h2>
           <div className="mt-auto pt-1">
             <Price
               price={product.price}

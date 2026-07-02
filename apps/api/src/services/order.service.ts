@@ -392,6 +392,11 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
   }
   order.status = status;
   order.timeline.push({ status, at: new Date() });
+  // COD settles at the doorstep: delivery implies the cash was collected.
+  if (status === 'delivered' && order.paymentMethod === 'cod' && order.paymentStatus === 'pending') {
+    order.paymentStatus = 'paid';
+    order.paidAt = new Date();
+  }
   await order.save();
   return toOrderDto(order);
 }
@@ -407,6 +412,7 @@ export async function adminMarkPaid(id: string): Promise<OrderDto> {
     throw new ApiError(409, 'ALREADY_REFUNDED', 'This order was refunded');
   }
   order.paymentStatus = 'paid';
+  order.paidAt = new Date();
   await order.save();
   const rupees = Math.round(order.totals.total / 100);
   void notifyUserEmail(

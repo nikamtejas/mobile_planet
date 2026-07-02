@@ -77,6 +77,48 @@ export function clearTokens(): void {
   localStorage.removeItem(REFRESH_KEY);
 }
 
+/** Fired when the session can no longer be renewed — the auth provider listens
+ *  and clears the in-memory user so the UI actually logs out. */
+export const SESSION_EXPIRED_EVENT = 'mp:session-expired';
+
+/* ------------------------- Access-token refresh ------------------------- */
+
+// Single-flight: many parallel 401s must trigger exactly one refresh call.
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function doRefresh(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return false;
+  try {
+    // Raw fetch (not req) — a 401 here must never recurse into another refresh.
+    const res = await fetch(`${BASE}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+    if (!res.ok) return false;
+    const json = (await res.json()) as AuthTokens;
+    setTokens(json.accessToken, json.refreshToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rotate the token pair. On failure the session is over: clear tokens and
+ *  broadcast so the UI logs out instead of showing stale data. */
+async function refreshTokens(): Promise<boolean> {
+  refreshInFlight ??= doRefresh().finally(() => {
+    refreshInFlight = null;
+  });
+  const ok = await refreshInFlight;
+  if (!ok) {
+    clearTokens();
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+  return ok;
+}
+
 /** Build a human-readable error from an API error body, including zod field errors. */
 function apiErrorMessage(json: unknown, fallback: string): string {
   const err = (json as { error?: { message?: string; details?: unknown } } | null)?.error;
@@ -95,6 +137,7 @@ function apiErrorMessage(json: unknown, fallback: string): string {
 async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; auth?: boolean } = {},
+  isRetry = false,
 ): Promise<T> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -108,6 +151,13 @@ async function req<T>(
     headers,
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   });
+
+  // Expired access token mid-session: rotate via the refresh token and retry
+  // once. Credential endpoints are excluded — their 401 means "wrong password".
+  if (res.status === 401 && token && !isRetry && !path.startsWith('/api/auth/')) {
+    if (await refreshTokens()) return req<T>(path, opts, true);
+  }
+
   const text = await res.text();
   const json: unknown = text ? JSON.parse(text) : null;
   if (!res.ok) {
@@ -268,11 +318,14 @@ export const newsletterApi = (email: string) =>
 
 /** Multipart upload (CSV import, media) — sends the auth header but lets the
  *  browser set the multipart boundary. */
-async function reqForm<T>(path: string, form: FormData): Promise<T> {
+async function reqForm<T>(path: string, form: FormData, isRetry = false): Promise<T> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
   const res = await fetch(`${BASE}${path}`, { method: 'POST', headers, body: form });
+  if (res.status === 401 && token && !isRetry) {
+    if (await refreshTokens()) return reqForm<T>(path, form, true);
+  }
   const text = await res.text();
   const json: unknown = text ? JSON.parse(text) : null;
   if (!res.ok) {

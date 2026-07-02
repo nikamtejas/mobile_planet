@@ -21,7 +21,7 @@ export function EmiCalculator({ price }: { price: number }) {
 
   return (
     <div className="rounded-xl border border-border bg-card p-5">
-      <h3 className="font-semibold">EMI options</h3>
+      <h2 className="font-semibold">EMI options</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         No-cost EMI available at checkout · {Math.round(ANNUAL_RATE * 100)}% p.a. illustrative
       </p>

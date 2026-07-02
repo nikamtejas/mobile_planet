@@ -86,7 +86,8 @@ export function ReviewsSection({
 
       {hydrated && !isAuthed && (
         <p className="mt-4 text-sm text-muted-foreground">
-          <Link href={`/login?next=/products/${slug}`} className="text-accent hover:underline">
+          {/* Underlined: color alone can't distinguish a link inside body text (WCAG 1.4.1). */}
+          <Link href={`/login?next=/products/${slug}`} className="text-accent underline">
             Log in
           </Link>{' '}
           to review (verified buyers only).

@@ -12,7 +12,7 @@ import { env } from '../config/env';
 import { ApiError } from '../utils/errors';
 import { normalizeMobile } from '../utils/mobile';
 import { generateOtp } from '../utils/otp';
-import { getSmsSender } from './sms';
+import { consoleSmsSender, getSmsSender } from './sms';
 import { getEmailSender } from './email';
 import { verifyGoogleIdToken } from './google';
 import {
@@ -32,6 +32,16 @@ const BCRYPT_ROUNDS = 10;
 /** Whether the SMS/email stubs may echo the code back to the caller (dev only). */
 const exposeSmsCode = env.NODE_ENV !== 'production' && env.SMS_PROVIDER === 'console';
 const exposeEmailCode = env.NODE_ENV !== 'production' && env.EMAIL_PROVIDER === 'console';
+
+/**
+ * Seeded demo accounts (+91 99999 000xx — admin/catalog/ops/customer). Real SMS
+ * gateways cannot deliver to these fake numbers, so outside production their OTPs
+ * go to the server console and are echoed back as devCode regardless of
+ * SMS_PROVIDER. Production behaviour is unchanged.
+ */
+function isDemoMobile(mobile: string): boolean {
+  return env.NODE_ENV !== 'production' && /^\+9199999000\d{2}$/.test(mobile);
+}
 
 function toUserDto(user: UserDoc): UserDto {
   return {
@@ -82,7 +92,7 @@ async function issueMobileOtp(normalized: string): Promise<string> {
     codeHash: await bcrypt.hash(code, BCRYPT_ROUNDS),
     expiresAt: new Date(Date.now() + env.OTP_TTL * 1000),
   });
-  await getSmsSender().sendOtp(normalized, code);
+  await (isDemoMobile(normalized) ? consoleSmsSender : getSmsSender()).sendOtp(normalized, code);
   return code;
 }
 
@@ -171,7 +181,10 @@ export async function requestOtp(mobile: string): Promise<{ mobile: string; devC
     throw new ApiError(404, 'NOT_REGISTERED', 'No account found for this mobile. Please sign up first.');
   }
   const code = await issueMobileOtp(normalized);
-  return { mobile: normalized, ...(exposeSmsCode ? { devCode: code } : {}) };
+  return {
+    mobile: normalized,
+    ...(exposeSmsCode || isDemoMobile(normalized) ? { devCode: code } : {}),
+  };
 }
 
 export async function verifyOtp(mobile: string, code: string): Promise<AuthTokens> {
@@ -315,7 +328,10 @@ export async function sendMobileVerification(userId: string): Promise<{ mobile: 
   if (user.mobileVerified) throw new ApiError(400, 'MOBILE_ALREADY_VERIFIED', 'Mobile is already verified.');
 
   const code = await issueMobileOtp(user.mobile);
-  return { mobile: user.mobile, ...(exposeSmsCode ? { devCode: code } : {}) };
+  return {
+    mobile: user.mobile,
+    ...(exposeSmsCode || isDemoMobile(user.mobile) ? { devCode: code } : {}),
+  };
 }
 
 export async function verifyMobile(userId: string, code: string): Promise<UserDto> {

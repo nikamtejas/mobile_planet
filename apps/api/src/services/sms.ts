@@ -120,6 +120,9 @@ class Msg91SmsSender implements SmsSender {
   }
 }
 
+/** Always-available console sender (used for demo accounts outside production). */
+export const consoleSmsSender: SmsSender = new ConsoleSmsSender();
+
 let cached: SmsSender | undefined;
 
 /** Returns the SMS sender selected by SMS_PROVIDER (memoized). */

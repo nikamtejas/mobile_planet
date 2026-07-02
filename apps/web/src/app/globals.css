@@ -13,7 +13,8 @@
     --popover-foreground: 142 45% 12%;
     --primary: 142 72% 29%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 142 70% 45%;
+    /* 31% (not 45%) so white text passes WCAG AA 4.5:1 (measures 4.62:1). */
+    --secondary: 142 70% 31%;
     --secondary-foreground: 0 0% 100%;
     --muted: 150 20% 96%;
     --muted-foreground: 215 16% 40%;
@@ -73,5 +74,17 @@
     @apply bg-background text-foreground;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+  }
+}
+
+/* WCAG: honor the user's reduced-motion preference globally. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

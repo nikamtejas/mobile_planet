@@ -35,5 +35,19 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Test
+      - name: Unit tests
         run: pnpm test
+
+      - name: Integration tests (in-memory MongoDB)
+        run: pnpm --filter @mobile-planet/api test:integration -- --fileParallelism=false
+
+      - name: Build API (production)
+        run: pnpm --filter @mobile-planet/api build
+
+      - name: Build web (production bundle)
+        run: pnpm --filter @mobile-planet/web build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:4000
+
+      - name: Dependency audit (fail on high or critical)
+        run: pnpm audit --prod --audit-level high

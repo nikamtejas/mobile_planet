@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Clock, Download } from 'lucide-react';
 import { apiBase, getToken, orderApi } from '@/lib/client-api';
+import { trackOnce } from '@/lib/analytics';
 import { OrderSummary } from '@/components/checkout/order-summary';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
@@ -32,6 +33,14 @@ export function OrderView({ orderId }: { orderId: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Conversion: count the purchase once per order (COD confirms instantly;
+  // online orders count once the webhook marks them paid).
+  useEffect(() => {
+    if (!order) return;
+    const done = order.paymentMethod === 'cod' ? order.status !== 'created' : order.paymentStatus === 'paid';
+    if (done) trackOnce(order.id, 'purchase', { value: order.totals.total, method: order.paymentMethod });
+  }, [order]);
 
   useEffect(() => {
     if (order?.paymentMethod === 'razorpay' && order.paymentStatus === 'pending') {

@@ -39,8 +39,8 @@ export function DashboardView() {
       <h1 className="text-2xl font-extrabold">Dashboard</h1>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Kpi label="Paid orders" value={String(data.totals.orders)} />
-        <Kpi label="Revenue" value={formatInr(data.totals.revenue)} sub="all-time, paid" />
+        <Kpi label="Orders" value={String(data.totals.orders)} sub="paid + COD in fulfilment" />
+        <Kpi label="Revenue" value={formatInr(data.totals.revenue)} sub="all-time, paid + COD" />
         <Kpi label="Buyback value" value={formatInr(data.buyback.value)} sub={`${data.buyback.total} requests`} />
         <Kpi label="Pending reviews" value={String(data.totals.pendingReviews)} />
       </div>

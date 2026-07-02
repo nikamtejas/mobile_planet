@@ -17,6 +17,7 @@ import {
 } from '@mobile-planet/types';
 import { useAuth } from '@/providers/auth';
 import { addressApi, brandApi, buybackApi } from '@/lib/client-api';
+import { track } from '@/lib/analytics';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -69,6 +70,7 @@ export function BuybackWizard() {
     try {
       const r = await buybackApi.quote(sku, answers);
       setQuote(r.data);
+      track('buyback_quote', { sku, value: r.data.finalQuote });
       setStep('quote');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not compute quote');

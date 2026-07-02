@@ -66,14 +66,30 @@ export async function fetchStores(revalidate = 3600): Promise<StoreLocationDto[]
   return json?.data ?? [];
 }
 
+/**
+ * An empty taxonomy list almost always means the response was cached while the
+ * API was down or the DB unseeded (an online store always has brands/categories).
+ * Retry once bypassing the data cache so the site self-heals on the next request
+ * instead of serving an empty nav for the whole revalidate window.
+ */
+async function getListWithEmptyRetry<T>(path: string, revalidate: number): Promise<T[]> {
+  const json = await getJson<{ data: T[] }>(path, revalidate);
+  if (json?.data?.length) return json.data;
+  try {
+    const res = await fetch(`${BASE}${path}`, { cache: 'no-store' });
+    if (!res.ok) return [];
+    return ((await res.json()) as { data: T[] }).data ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchBrands(revalidate = 3600): Promise<BrandDto[]> {
-  const json = await getJson<{ data: BrandDto[] }>('/api/brands', revalidate);
-  return json?.data ?? [];
+  return getListWithEmptyRetry<BrandDto>('/api/brands', revalidate);
 }
 
 export async function fetchCategories(revalidate = 3600): Promise<CategoryDto[]> {
-  const json = await getJson<{ data: CategoryDto[] }>('/api/categories', revalidate);
-  return json?.data ?? [];
+  return getListWithEmptyRetry<CategoryDto>('/api/categories', revalidate);
 }
 
 export async function fetchBanners(revalidate = 300): Promise<BannerDto[]> {

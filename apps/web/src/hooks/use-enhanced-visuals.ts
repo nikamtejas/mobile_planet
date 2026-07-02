@@ -14,7 +14,10 @@ interface NavigatorWithHints extends Navigator {
 /**
  * Returns true only when a non-blocking 3D enhancement is safe to mount:
  * not reduced-motion, not data-saver / 2G, enough memory, and WebGL available —
- * and only once the browser is idle, so it never competes with LCP or hydration.
+ * and only AFTER the user first interacts (scroll/pointer/touch/key), then at
+ * browser idle. Loading three.js inside the initial-load window costs seconds
+ * of main-thread time on mid-range phones (TBT/INP), so the static poster is
+ * all anyone gets until they actually engage with the page.
  *
  * Implements design-system/MASTER.md §A3 (3D = progressive enhancement only).
  */
@@ -34,16 +37,26 @@ export function useEnhancedVisuals(): boolean {
     const gl = probe.getContext('webgl2') ?? probe.getContext('webgl');
     if (!gl) return;
 
-    // Defer to idle so the 3D layer never competes with LCP/hydration.
     let idleId: number | undefined;
     let timeoutId: number | undefined;
-    if (typeof window.requestIdleCallback === 'function') {
-      idleId = window.requestIdleCallback(() => setEnabled(true), { timeout: 2500 });
-    } else {
-      timeoutId = window.setTimeout(() => setEnabled(true), 1500);
+    const events = ['pointerdown', 'pointermove', 'touchstart', 'scroll', 'keydown'] as const;
+
+    const onFirstInteraction = () => {
+      for (const e of events) window.removeEventListener(e, onFirstInteraction);
+      // Then wait for idle so the 3D layer never competes with an in-flight task.
+      if (typeof window.requestIdleCallback === 'function') {
+        idleId = window.requestIdleCallback(() => setEnabled(true), { timeout: 2000 });
+      } else {
+        timeoutId = window.setTimeout(() => setEnabled(true), 500);
+      }
+    };
+
+    for (const e of events) {
+      window.addEventListener(e, onFirstInteraction, { passive: true, once: true });
     }
 
     return () => {
+      for (const e of events) window.removeEventListener(e, onFirstInteraction);
       if (idleId !== undefined) window.cancelIdleCallback(idleId);
       if (timeoutId !== undefined) clearTimeout(timeoutId);
     };

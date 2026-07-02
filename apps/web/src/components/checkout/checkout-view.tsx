@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { useCart } from '@/providers/cart';
 import { addressApi, buybackApi, orderApi, pickupApi } from '@/lib/client-api';
+import { track } from '@/lib/analytics';
 import { OrderSummary } from './order-summary';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
@@ -85,6 +86,12 @@ export function CheckoutView() {
   useEffect(() => {
     if (hydrated && !isAuthed) router.replace('/login?next=/checkout');
   }, [hydrated, isAuthed, router]);
+
+  // Conversion funnel: fire once when checkout opens with items in the cart.
+  useEffect(() => {
+    if (cart && cart.items.length > 0) track('begin_checkout', { value: cart.totals.total });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart !== null]);
 
   useEffect(() => {
     if (!isAuthed) return;

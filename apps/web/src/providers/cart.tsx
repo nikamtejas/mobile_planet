@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { CartDto } from '@mobile-planet/types';
 import { cartApi } from '@/lib/client-api';
+import { track } from '@/lib/analytics';
 import { useAuth } from './auth';
 
 interface CartState {
@@ -41,7 +42,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const apply = useCallback((p: Promise<CartDto>) => p.then((c) => setCart(c)), []);
 
-  const add = useCallback((sku: string, qty = 1) => apply(cartApi.add(sku, qty)), [apply]);
+  const add = useCallback(
+    (sku: string, qty = 1) =>
+      apply(cartApi.add(sku, qty)).then(() => track('add_to_cart', { sku, qty })),
+    [apply],
+  );
   const setQty = useCallback((sku: string, qty: number) => apply(cartApi.setQty(sku, qty)), [apply]);
   const remove = useCallback((sku: string) => apply(cartApi.remove(sku)), [apply]);
   const applyCoupon = useCallback((code: string) => apply(cartApi.applyCoupon(code)), [apply]);

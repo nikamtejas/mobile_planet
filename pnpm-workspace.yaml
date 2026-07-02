@@ -11,3 +11,10 @@ allowBuilds:
   mongodb-memory-server: false
   sharp: true
   unrs-resolver: true
+
+# Force-patch transitive vulnerabilities (pnpm audit):
+# - postcss < 8.5.10 via next (GHSA-qx2v-qp2m-jg93)
+# - uuid < 11.1.1 via google-auth-library → gaxios (GHSA-w5hq-g745-h8pq)
+overrides:
+  postcss: '>=8.5.10'
+  uuid: '>=11.1.1'

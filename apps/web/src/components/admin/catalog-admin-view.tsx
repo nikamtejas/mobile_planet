@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, ImagePlus, Trash2, Upload, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Trash2, Upload } from 'lucide-react';
 import { catalogAdminApi } from '@/lib/client-api';
+import { ProductImagesField } from './image-upload';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatInr } from '@/lib/format';
@@ -121,14 +122,33 @@ function AddVariant({ productId, onChanged }: { productId: string; onChanged: ()
 function ProductRow({ p, onChanged }: { p: ProductCardDto; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [variants, setVariants] = useState<VariantDto[] | null>(null);
+  const [images, setImages] = useState<ProductImage[]>([]);
+  const [savingImages, setSavingImages] = useState(false);
 
-  const loadVariants = useCallback(() => {
-    catalogAdminApi.getProduct(p.slug).then((r) => setVariants(r.data.variants));
-  }, [p.slug]);
+  const loadVariants = useCallback(
+    () => catalogAdminApi.getProduct(p.slug).then((r) => setVariants(r.data.variants)),
+    [p.slug],
+  );
 
+  // On first open, load variants + the product's current images together.
   useEffect(() => {
-    if (open && variants === null) loadVariants();
-  }, [open, variants, loadVariants]);
+    if (open && variants === null) {
+      void catalogAdminApi.getProduct(p.slug).then((r) => {
+        setVariants(r.data.variants);
+        setImages(r.data.images);
+      });
+    }
+  }, [open, variants, p.slug]);
+
+  const saveImages = async () => {
+    setSavingImages(true);
+    try {
+      await catalogAdminApi.updateProduct(p.id, { images });
+      onChanged();
+    } finally {
+      setSavingImages(false);
+    }
+  };
 
   const del = async () => {
     if (!confirm(`Delete product "${p.title}" and its variants?`)) return;
@@ -156,18 +176,29 @@ function ProductRow({ p, onChanged }: { p: ProductCardDto; onChanged: () => void
         </button>
       </div>
       {open && (
-        <div className="border-t border-border p-3">
-          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Variants & inventory</p>
-          {variants === null ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
-          ) : (
-            <ul className="space-y-2">
-              {variants.map((v) => (
-                <VariantRow key={v.id} v={v} onChanged={loadVariants} />
-              ))}
-            </ul>
-          )}
-          <AddVariant productId={p.id} onChanged={loadVariants} />
+        <div className="space-y-4 border-t border-border p-3">
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Product images</p>
+              <Button type="button" size="sm" variant="outline" onClick={saveImages} disabled={savingImages}>
+                {savingImages ? 'Saving…' : 'Save images'}
+              </Button>
+            </div>
+            <ProductImagesField images={images} onChange={setImages} alt={p.title} />
+          </div>
+          <div>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Variants & inventory</p>
+            {variants === null ? (
+              <p className="text-sm text-muted-foreground">Loading…</p>
+            ) : (
+              <ul className="space-y-2">
+                {variants.map((v) => (
+                  <VariantRow key={v.id} v={v} onChanged={loadVariants} />
+                ))}
+              </ul>
+            )}
+            <AddVariant productId={p.id} onChanged={loadVariants} />
+          </div>
         </div>
       )}
     </li>
@@ -178,34 +209,14 @@ function ProductRow({ p, onChanged }: { p: ProductCardDto; onChanged: () => void
 function CreateProduct({ brands, onChanged }: { brands: BrandDto[]; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ title: '', slug: '', description: '', brandId: '', condition: 'new', is5g: false });
-  const [image, setImage] = useState<ProductImage | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [images, setImages] = useState<ProductImage[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-
-  const onFile = async (file: File | undefined) => {
-    if (!file) return;
-    setUploading(true);
-    setErr(null);
-    try {
-      const r = await catalogAdminApi.upload(file);
-      // Build conditionally: exactOptionalPropertyTypes forbids explicit undefined.
-      const img: ProductImage = { url: r.data.url };
-      if (r.data.width) img.width = r.data.width;
-      if (r.data.height) img.height = r.data.height;
-      setImage(img);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Image upload failed');
-    } finally {
-      setUploading(false);
-    }
-  };
 
   const create = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const alt = f.title.trim();
       await catalogAdminApi.createProduct({
         title: f.title.trim(),
         slug: f.slug.trim(),
@@ -213,10 +224,10 @@ function CreateProduct({ brands, onChanged }: { brands: BrandDto[]; onChanged: (
         brandId: f.brandId,
         condition: f.condition as 'new' | 'refurbished',
         is5g: f.is5g,
-        images: image ? [{ ...image, ...(alt ? { alt } : {}) }] : [],
+        images,
       });
       setF({ title: '', slug: '', description: '', brandId: '', condition: 'new', is5g: false });
-      setImage(null);
+      setImages([]);
       setOpen(false);
       onChanged();
     } catch (e) {
@@ -241,34 +252,9 @@ function CreateProduct({ brands, onChanged }: { brands: BrandDto[]; onChanged: (
         <input className={inputCls} placeholder="slug-like-this" value={f.slug} onChange={(e) => setF({ ...f, slug: e.target.value })} />
       </div>
       <textarea className={cn(inputCls, 'h-16 w-full py-1')} placeholder="Description" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
-      <div className="flex items-center gap-3">
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-2 text-sm hover:bg-muted">
-          <ImagePlus className="h-4 w-4" aria-hidden />
-          {uploading ? 'Uploading…' : image ? 'Change image' : 'Add image'}
-          <input
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              void onFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        {image && (
-          <span className="relative">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={image.url} alt="" className="h-12 w-12 rounded border border-border object-cover" />
-            <button
-              type="button"
-              onClick={() => setImage(null)}
-              aria-label="Remove image"
-              className="absolute -right-1.5 -top-1.5 inline-flex h-4 w-4 items-center justify-center rounded-full bg-destructive text-destructive-foreground"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </span>
-        )}
+      <div>
+        <p className="mb-1 text-xs font-medium text-muted-foreground">Product images</p>
+        <ProductImagesField images={images} onChange={setImages} alt={f.title} />
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <select className={cn(inputCls, 'cursor-pointer')} value={f.brandId} onChange={(e) => setF({ ...f, brandId: e.target.value })}>
@@ -284,7 +270,7 @@ function CreateProduct({ brands, onChanged }: { brands: BrandDto[]; onChanged: (
         <label className="flex cursor-pointer items-center gap-1 text-sm">
           <input type="checkbox" checked={f.is5g} onChange={(e) => setF({ ...f, is5g: e.target.checked })} /> 5G
         </label>
-        <Button type="button" size="sm" onClick={create} disabled={busy || uploading || !f.brandId}>Create</Button>
+        <Button type="button" size="sm" onClick={create} disabled={busy || !f.brandId}>Create</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
       </div>
       {f.condition === 'refurbished' && (

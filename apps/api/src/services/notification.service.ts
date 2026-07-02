@@ -1,4 +1,6 @@
 import { getSmsSender } from './sms';
+import { getEmailSender } from './email';
+import { UserModel } from '../models/user.model';
 import type { OrderDoc } from '../models/order.model';
 
 /** Email provider stub — swap for SES/Resend later (same interface). */
@@ -36,5 +38,19 @@ export async function notifyOrderConfirmed(
     await emailSender.sendOrderConfirmation(email ?? 'customer@mobileplanet.test', order);
   } catch (err) {
     console.error('Email notification failed:', err);
+  }
+}
+
+/**
+ * Best-effort transactional email to a user by id via the configured provider.
+ * Silently skips accounts with no email on file (e.g. OTP-only sign-ups).
+ */
+export async function notifyUserEmail(userId: string, subject: string, body: string): Promise<void> {
+  try {
+    const user = await UserModel.findById(userId).lean();
+    if (!user?.email) return;
+    await getEmailSender().sendMessage(user.email, subject, body);
+  } catch (err) {
+    console.error('User email notification failed:', err);
   }
 }

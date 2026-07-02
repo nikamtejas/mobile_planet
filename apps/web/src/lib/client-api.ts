@@ -39,6 +39,8 @@ import type {
   ServiceabilityDto,
   StoreInput,
   StoreLocationDto,
+  SupportThreadDto,
+  SupportThreadSummaryDto,
   UserDto,
   VariantInput,
 } from '@mobile-planet/types';
@@ -149,7 +151,24 @@ export const authApi = {
 export const addressApi = {
   list: () => req<{ data: AddressDto[] }>('/api/addresses'),
   create: (body: AddressInput) => req<{ data: AddressDto }>('/api/addresses', { method: 'POST', body }),
+  update: (id: string, body: Partial<AddressInput>) =>
+    req<{ data: AddressDto }>(`/api/addresses/${id}`, { method: 'PATCH', body }),
   remove: (id: string) => req<void>(`/api/addresses/${id}`, { method: 'DELETE' }),
+};
+
+export const supportApi = {
+  thread: () => req<{ data: SupportThreadDto }>('/api/support'),
+  send: (body: string) =>
+    req<{ data: SupportThreadDto }>('/api/support/messages', { method: 'POST', body: { body } }),
+};
+
+export const supportAdminApi = {
+  list: () => req<{ data: SupportThreadSummaryDto[] }>('/api/admin/support'),
+  get: (id: string) => req<{ data: SupportThreadDto }>(`/api/admin/support/${id}`),
+  reply: (id: string, body: string) =>
+    req<{ data: SupportThreadDto }>(`/api/admin/support/${id}/reply`, { method: 'POST', body: { body } }),
+  setStatus: (id: string, status: 'open' | 'closed') =>
+    req<{ data: SupportThreadDto }>(`/api/admin/support/${id}`, { method: 'PATCH', body: { status } }),
 };
 
 export const orderApi = {

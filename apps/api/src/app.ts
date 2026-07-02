@@ -21,6 +21,8 @@ import { cmsAdminRouter } from './routes/cms-admin.route';
 import { dashboardRouter } from './routes/dashboard.route';
 import { auditRouter } from './routes/audit.route';
 import { usersAdminRouter } from './routes/users-admin.route';
+import { supportAdminRouter } from './routes/support-admin.route';
+import { supportRouter } from './routes/support.route';
 import { cmsRouter } from './routes/cms.route';
 import { storeRouter } from './routes/store.route';
 import { newsletterRouter } from './routes/newsletter.route';
@@ -82,6 +84,7 @@ export function createApp() {
   app.use('/api/admin/dashboard', dashboardRouter);
   app.use('/api/admin/audit', auditRouter);
   app.use('/api/admin/users', usersAdminRouter);
+  app.use('/api/admin/support', supportAdminRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/products', productsRouter);
   app.use('/api/search', searchRouter);
@@ -93,6 +96,7 @@ export function createApp() {
   app.use('/api/orders', orderRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/buyback', buybackRouter);
+  app.use('/api/support', supportRouter);
   app.use('/api/stores', storeRouter);
   app.use('/api/cms', cmsRouter);
   app.use('/api/newsletter', newsletterRouter);

@@ -23,6 +23,7 @@ import { ProductVariantModel } from '../models/product-variant.model';
 import { AddressModel } from '../models/address.model';
 import { recomputeAggregates } from './catalog.service';
 import { buildRefurbChecklist, REFURB_CHECK_COUNT } from './refurb-checklist';
+import { notifyUserEmail } from './notification.service';
 
 const QUOTE_TTL_MS = 48 * 60 * 60 * 1000;
 
@@ -164,6 +165,7 @@ export async function createRequest(
       { status: 'scheduled', at: now },
     ],
   });
+  emailBuybackStatus(req);
   return toRequestDto(req);
 }
 
@@ -191,6 +193,7 @@ export async function respondToRevision(
   req.status = accept ? 'accepted' : 'rejected';
   req.timeline.push({ status: req.status, at: new Date() });
   await req.save();
+  emailBuybackStatus(req);
   return toRequestDto(req);
 }
 
@@ -198,6 +201,39 @@ export async function respondToRevision(
 
 function effectiveAmount(req: BuybackRequestDoc): number {
   return req.revisedQuote?.amount ?? req.quote.finalQuote;
+}
+
+const STATUS_MESSAGES: Record<string, string> = {
+  quoted: 'We received your trade-in request.',
+  scheduled: 'Your trade-in pickup / drop-off is scheduled.',
+  inspected: 'Your device has been inspected.',
+  revised: 'We updated the price after inspection. Please review and Accept or Decline it.',
+  accepted: 'You accepted the trade-in offer.',
+  rejected: 'The trade-in offer was declined.',
+  paid: 'Your trade-in payout has been processed.',
+  adjusted: 'Your trade-in credit was applied to your order.',
+  cancelled: 'Your trade-in request was cancelled.',
+};
+
+/** Fire-and-forget email to the customer whenever a trade-in's status changes. */
+function emailBuybackStatus(req: BuybackRequestDoc): void {
+  const status = req.status as string;
+  const device = `${req.device?.model ?? 'your device'}${req.device?.variant ? ` (${req.device.variant})` : ''}`;
+  const amount = Math.round(effectiveAmount(req) / 100);
+  const lines = [
+    'Hi,',
+    '',
+    `Update on your Mobile Planet trade-in for ${device}:`,
+    `• Status: ${status.toUpperCase()}`,
+    `• Current offer: ₹${amount}`,
+    '',
+    STATUS_MESSAGES[status] ?? 'Your trade-in status has been updated.',
+  ];
+  if (status === 'revised') {
+    lines.push('', 'Open Account → Buyback to Accept or Decline the revised price.');
+  }
+  lines.push('', 'View your trade-ins: /account/buyback', '', '— Mobile Planet');
+  void notifyUserEmail(String(req.userId), `Trade-in ${status}: ${device}`, lines.join('\n'));
 }
 
 /** Validate a trade-in for applying at checkout; returns the credit amount (paise). */
@@ -211,6 +247,13 @@ export async function getApplicableBuyback(
   }
   if (req.appliedToOrderId) {
     throw new ApiError(400, 'BUYBACK_ALREADY_USED', 'This trade-in is already applied to an order');
+  }
+  if (req.status === 'revised') {
+    throw new ApiError(
+      400,
+      'BUYBACK_AWAITING_RESPONSE',
+      'Please accept or decline the revised price before using this trade-in',
+    );
   }
   if (['rejected', 'cancelled', 'paid', 'adjusted'].includes(req.status)) {
     throw new ApiError(400, 'BUYBACK_NOT_ELIGIBLE', 'This trade-in cannot be applied');
@@ -237,7 +280,8 @@ export async function listApplicable(userId: string): Promise<BuybackRequestDto[
     userId,
     'payout.mode': 'adjust',
     appliedToOrderId: { $exists: false },
-    status: { $in: ['quoted', 'scheduled', 'inspected', 'revised', 'accepted'] },
+    // A 'revised' quote must be accepted first (→ 'accepted') before it's billable.
+    status: { $in: ['quoted', 'scheduled', 'inspected', 'accepted'] },
   }).sort({ createdAt: -1 });
   return reqs.map(toRequestDto);
 }
@@ -256,15 +300,16 @@ export async function adminUpdateStatus(
 ): Promise<BuybackRequestDto> {
   const req = await BuybackRequestModel.findById(id);
   if (!req) throw new ApiError(404, 'BUYBACK_NOT_FOUND', 'Trade-in request not found');
-  if (update.status === 'revised') {
-    if (update.revisedQuote == null) {
-      throw new ApiError(400, 'REVISED_QUOTE_REQUIRED', 'A revised amount is required');
-    }
+  // A revised price can be set at any stage (typically after inspection / on
+  // acceptance); it replaces the shown quote. 'revised' status still requires one.
+  if (update.revisedQuote != null) {
     req.revisedQuote = {
       amount: update.revisedQuote,
       at: new Date(),
       ...(update.note ? { note: update.note } : {}),
     };
+  } else if (update.status === 'revised') {
+    throw new ApiError(400, 'REVISED_QUOTE_REQUIRED', 'A revised amount is required');
   }
   req.status = update.status;
   req.timeline.push({
@@ -273,6 +318,7 @@ export async function adminUpdateStatus(
     ...(update.note ? { note: update.note } : {}),
   });
   await req.save();
+  emailBuybackStatus(req);
   return toRequestDto(req);
 }
 

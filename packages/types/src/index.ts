@@ -998,3 +998,42 @@ export interface DashboardDto {
   lowStock: { sku: string; title: string; stock: number }[];
   totals: { orders: number; revenue: number; pendingReviews: number };
 }
+
+/* ------------------------------------------------------------------ */
+/* Support chat                                                       */
+/* ------------------------------------------------------------------ */
+
+export const supportMessageSchema = z.object({
+  body: z.string().trim().min(1, 'Type a message').max(2000),
+});
+export type SupportMessageInput = z.infer<typeof supportMessageSchema>;
+
+export type SupportSender = 'user' | 'staff';
+
+export interface SupportMessageDto {
+  id: string;
+  sender: SupportSender;
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportThreadDto {
+  id: string;
+  status: 'open' | 'closed';
+  messages: SupportMessageDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Admin listing row: a thread + the customer + a preview of the last message. */
+export interface SupportThreadSummaryDto {
+  id: string;
+  status: 'open' | 'closed';
+  customer: { id: string; name?: string; mobile?: string; email?: string };
+  lastMessage?: { sender: SupportSender; body: string; createdAt: string };
+  messageCount: number;
+  updatedAt: string;
+}
+
+export const supportStatusUpdateSchema = z.object({ status: z.enum(['open', 'closed']) });
+export type SupportStatusUpdate = z.infer<typeof supportStatusUpdateSchema>;

@@ -26,7 +26,9 @@ export function LoginView() {
   const { requestOtp, login, register, loginWithPassword, isAuthed, hydrated } = useAuth();
   const router = useRouter();
   const params = useSearchParams();
-  const next = params.get('next') || '/account';
+  // Never send an authed user back to /login (that would loop); fall back to /account.
+  const rawNext = params.get('next') || '/account';
+  const next = rawNext.startsWith('/login') ? '/account' : rawNext;
 
   const [mode, setMode] = useState<Mode>('login');
   const [error, setError] = useState<string | null>(null);

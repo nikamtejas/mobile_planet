@@ -7,9 +7,11 @@ import {
   AlertCircle,
   BadgeCheck,
   GitCompareArrows,
+  Headset,
   Heart,
   LogOut,
   Mail,
+  MapPin,
   Package,
   Phone,
   RefreshCcw,
@@ -301,7 +303,9 @@ export function AccountView() {
       <h2 className="mb-3 mt-8 text-lg font-bold">Manage</h2>
       <section className="grid gap-3 sm:grid-cols-2">
         <ActionCard href="/account/orders" icon={<Package className="h-5 w-5" />} title="Orders & invoices" desc="Track orders and download GST invoices" />
+        <ActionCard href="/account/addresses" icon={<MapPin className="h-5 w-5" />} title="Saved addresses" desc="Add, edit or remove delivery addresses" />
         <ActionCard href="/account/buyback" icon={<RefreshCcw className="h-5 w-5" />} title="Buyback requests" desc="Trade-in quotes and pickup status" />
+        <ActionCard href="/account/support" icon={<Headset className="h-5 w-5" />} title="Support" desc="Chat with our support team" />
         <ActionCard href="/wishlist" icon={<Heart className="h-5 w-5" />} title="Wishlist" desc={`${storeHydrated ? wishlist.length : 0} saved phones`} />
         <ActionCard href="/compare" icon={<GitCompareArrows className="h-5 w-5" />} title="Compare" desc={`${storeHydrated ? compare.length : 0} in comparison`} />
       </section>

@@ -263,9 +263,13 @@ export function BuybackWizard() {
               {quote.brand} {quote.model} · {quote.variant}
             </p>
             <p className="mt-1 text-3xl font-extrabold text-primary tabular-nums">
-              {formatInr(quote.finalQuote)}
+              Up to {formatInr(quote.finalQuote)}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
+              This is an estimate. The final price is confirmed after inspection and may change if any
+              issue is found.
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
               Quote valid till {new Date(quote.expiresAt).toLocaleString('en-IN')}
             </p>
             <div className="mt-4 space-y-1 text-sm">

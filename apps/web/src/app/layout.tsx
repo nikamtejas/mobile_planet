@@ -9,12 +9,16 @@ import { SiteHeader } from '@/components/layout/site-header';
 import { SiteFooter } from '@/components/layout/site-footer';
 import { CompareBar } from '@/components/compare/compare-bar';
 import { WhatsAppButton } from '@/components/marketing/whatsapp-button';
+import { AnalyticsScripts } from '@/components/analytics-scripts';
+import { ErrorReporter } from '@/components/error-reporter';
 import './globals.css';
 
 const notoSans = Noto_Sans({
   subsets: ['latin'],
   variable: '--font-latin',
-  display: 'swap',
+  // 'optional': first visit paints immediately with the metric-matched fallback
+  // (no font-swap repaint → LCP = first paint); repeat visits get Noto from cache.
+  display: 'optional',
 });
 
 // Set the theme class before first paint to avoid a flash of the wrong theme.
@@ -55,6 +59,8 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </StoreProvider>
           </CartProvider>
         </AuthProvider>
+        <AnalyticsScripts />
+        <ErrorReporter />
       </body>
     </html>
   );

@@ -162,11 +162,21 @@ catalogAdminRouter.post('/upload', memoryUpload.single('file'), async (req, res,
   }
 });
 
-/* ----------------------------- CSV bulk import ----------------------------- */
+/* -------------------------- CSV / Excel bulk import -------------------------- */
 catalogAdminRouter.post('/products/import', memoryUpload.single('file'), async (req, res, next) => {
   try {
-    if (!req.file) throw new ApiError(400, 'NO_FILE', 'Expected a CSV file field named "file"');
-    const report = await catalog.importProductsCsv(req.file.buffer.toString('utf8'));
+    if (!req.file) {
+      throw new ApiError(400, 'NO_FILE', 'Expected a CSV or Excel file field named "file"');
+    }
+    const name = req.file.originalname.toLowerCase();
+    const isExcel =
+      name.endsWith('.xlsx') ||
+      name.endsWith('.xls') ||
+      req.file.mimetype === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+      req.file.mimetype === 'application/vnd.ms-excel';
+    const report = isExcel
+      ? await catalog.importProductsExcel(req.file.buffer)
+      : await catalog.importProductsCsv(req.file.buffer.toString('utf8'));
     res.status(report.failedRows > 0 ? 207 : 200).json({ data: report });
   } catch (err) {
     next(err);

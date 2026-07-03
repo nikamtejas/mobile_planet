@@ -13,6 +13,38 @@ export function SpecsTable({ product }: { product: ProductDetailDto }) {
     ['RAM', product.ramOptions.map((r) => `${r}GB`).join(' / ') || '—'],
     ['Storage', product.storageOptions.map((s) => `${s}GB`).join(' / ') || '—'],
   ];
+
+  // Real-world specifications (only the fields that are actually filled in).
+  const s = product.specs;
+  if (s) {
+    const display = [
+      s.displaySizeInch ? `${s.displaySizeInch}″` : '',
+      s.displayType ?? '',
+      s.refreshRateHz ? `${s.refreshRateHz} Hz` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (display) rows.push(['Display', display]);
+    if (s.resolution) rows.push(['Resolution', s.resolution]);
+    if (s.processor) rows.push(['Processor', s.processor]);
+    if (s.rearCamera) rows.push(['Rear camera', s.rearCamera]);
+    if (s.frontCamera) rows.push(['Front camera', s.frontCamera]);
+    const battery = [
+      s.batteryMah ? `${s.batteryMah} mAh` : '',
+      s.chargingW ? `${s.chargingW}W charging` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    if (battery) rows.push(['Battery', battery]);
+    if (s.os) rows.push(['Operating system', s.os]);
+    if (s.weightG) rows.push(['Weight', `${s.weightG} g`]);
+    if (s.sim) rows.push(['SIM', s.sim]);
+    if (s.expandableStorage !== undefined) {
+      rows.push(['Expandable storage', s.expandableStorage ? 'Yes' : 'No']);
+    }
+    if (s.nfc !== undefined) rows.push(['NFC', s.nfc ? 'Yes' : 'No']);
+  }
+
   if (product.refurb?.warrantyDays) {
     rows.push(['Warranty', `${Math.round(product.refurb.warrantyDays / 30)} months`]);
   }

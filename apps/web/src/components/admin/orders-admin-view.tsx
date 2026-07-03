@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
 import { ordersAdminApi, getToken } from '@/lib/client-api';
+import { RefundRecords, ReturnAdminPanel } from '@/components/admin/refund-widgets';
+import { OrderSummary } from '@/components/checkout/order-summary';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatInr } from '@/lib/format';
@@ -52,6 +54,19 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
     }
   };
 
+  const markPaid = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await ordersAdminApi.markPaid(order.id);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const refund = async () => {
     if (!confirm(`Issue refund for ${order.orderNo}?`)) return;
     setBusy(true);
@@ -84,10 +99,14 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
         </div>
         <span className="text-sm font-semibold">{formatInr(order.totals.total)}</span>
         <span className="text-xs uppercase text-muted-foreground">{order.paymentMethod}</span>
+        {order.fulfilment?.mode === 'pickup' && <Badge variant="accent">pickup</Badge>}
         {payBadge(order.paymentStatus)}
         <Badge variant="outline">{order.status}</Badge>
         {order.refund && order.refund.status !== 'none' && (
           <Badge variant="accent">refunded {formatInr(order.refund.amount)}</Badge>
+        )}
+        {order.returnRequest?.status === 'requested' && (
+          <Badge variant="destructive">return requested</Badge>
         )}
       </div>
 
@@ -106,7 +125,15 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
               </ul>
             </div>
             <div>
-              <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">Ship to</p>
+              <p className="mb-1 text-xs font-semibold uppercase text-muted-foreground">
+                {order.fulfilment?.mode === 'pickup' ? 'Pickup at' : 'Ship to'}
+              </p>
+              {order.fulfilment?.mode === 'pickup' && (
+                <p className="font-medium">
+                  {order.fulfilment.storeName}
+                  {order.fulfilment.slot ? ` · ${order.fulfilment.slot}` : ''}
+                </p>
+              )}
               <p className="text-muted-foreground">
                 {order.address.name}, {order.address.phone}
                 <br />
@@ -118,6 +145,10 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
             </div>
           </div>
 
+          <div className="max-w-xs">
+            <OrderSummary totals={order.totals} />
+          </div>
+
           <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
             <select className={cn(inputCls, 'cursor-pointer')} value={status} onChange={(e) => setStatus(e.target.value as OrderStatus)}>
               {ORDER_STATUSES.map((s) => (
@@ -125,6 +156,11 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
               ))}
             </select>
             <Button type="button" size="sm" onClick={updateStatus} disabled={busy}>Update status</Button>
+            {order.paymentMethod === 'cod' && order.paymentStatus === 'pending' && (
+              <Button type="button" size="sm" variant="outline" onClick={markPaid} disabled={busy}>
+                Mark COD paid
+              </Button>
+            )}
             <button
               type="button"
               onClick={() => void openInvoice(order.id)}
@@ -133,6 +169,9 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
               <FileText className="h-3.5 w-3.5" /> Invoice
             </button>
           </div>
+
+          <ReturnAdminPanel order={order} onChanged={onChanged} />
+          <RefundRecords order={order} onChanged={onChanged} />
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
             <span className="text-xs font-semibold uppercase text-muted-foreground">Refund</span>

@@ -1,6 +1,7 @@
 import type {
   AddressDto,
   AddressInput,
+  AdminRefundListDto,
   AdminUserDto,
   AuditLogDto,
   AuthTokens,
@@ -26,19 +27,31 @@ import type {
   CouponInput,
   CreateOrderInput,
   DashboardDto,
+  DropoffOptionsDto,
   ImportReport,
   OrderDto,
   Paginated,
+  PickupOptionsDto,
   ProductCardDto,
   ProductDetailDto,
   ProductInput,
   Role,
   ReviewDto,
+  ReturnDecision,
+  ReturnPickupUpdate,
+  ReturnRequestInput,
+  SkuStoreStockDto,
   ReviewEligibilityDto,
   ReviewInput,
   ServiceabilityDto,
+  StaffSignup,
   StoreInput,
   StoreLocationDto,
+  StoreSettingsDto,
+  StoreSettingsInput,
+  StoreStockDto,
+  SupportThreadDto,
+  SupportThreadSummaryDto,
   UserDto,
   VariantInput,
 } from '@mobile-planet/types';
@@ -60,6 +73,9 @@ function getCartId(): string {
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
 }
+export function getRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_KEY);
+}
 export function setTokens(access: string, refresh: string): void {
   localStorage.setItem(TOKEN_KEY, access);
   localStorage.setItem(REFRESH_KEY, refresh);
@@ -67,6 +83,48 @@ export function setTokens(access: string, refresh: string): void {
 export function clearTokens(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(REFRESH_KEY);
+}
+
+/** Fired when the session can no longer be renewed — the auth provider listens
+ *  and clears the in-memory user so the UI actually logs out. */
+export const SESSION_EXPIRED_EVENT = 'mp:session-expired';
+
+/* ------------------------- Access-token refresh ------------------------- */
+
+// Single-flight: many parallel 401s must trigger exactly one refresh call.
+let refreshInFlight: Promise<boolean> | null = null;
+
+async function doRefresh(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return false;
+  try {
+    // Raw fetch (not req) — a 401 here must never recurse into another refresh.
+    const res = await fetch(`${BASE}/api/auth/refresh`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+    if (!res.ok) return false;
+    const json = (await res.json()) as AuthTokens;
+    setTokens(json.accessToken, json.refreshToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rotate the token pair. On failure the session is over: clear tokens and
+ *  broadcast so the UI logs out instead of showing stale data. */
+async function refreshTokens(): Promise<boolean> {
+  refreshInFlight ??= doRefresh().finally(() => {
+    refreshInFlight = null;
+  });
+  const ok = await refreshInFlight;
+  if (!ok) {
+    clearTokens();
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+  return ok;
 }
 
 /** Build a human-readable error from an API error body, including zod field errors. */
@@ -87,6 +145,7 @@ function apiErrorMessage(json: unknown, fallback: string): string {
 async function req<T>(
   path: string,
   opts: { method?: string; body?: unknown; auth?: boolean } = {},
+  isRetry = false,
 ): Promise<T> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -100,6 +159,13 @@ async function req<T>(
     headers,
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   });
+
+  // Expired access token mid-session: rotate via the refresh token and retry
+  // once. Credential endpoints are excluded — their 401 means "wrong password".
+  if (res.status === 401 && token && !isRetry && !path.startsWith('/api/auth/')) {
+    if (await refreshTokens()) return req<T>(path, opts, true);
+  }
+
   const text = await res.text();
   const json: unknown = text ? JSON.parse(text) : null;
   if (!res.ok) {
@@ -128,6 +194,8 @@ export const authApi = {
     }),
   verifyOtp: (mobile: string, code: string) =>
     req<AuthTokens>('/api/auth/otp/verify', { method: 'POST', body: { mobile, code } }),
+  refresh: (refreshToken: string) =>
+    req<AuthTokens>('/api/auth/refresh', { method: 'POST', body: { refreshToken } }),
   register: (body: { name: string; email: string; mobile: string; password: string }) =>
     req<AuthTokensWithDev>('/api/auth/register', { method: 'POST', body }),
   login: (identifier: string, password: string) =>
@@ -138,19 +206,46 @@ export const authApi = {
   sendMobileCode: () => req<{ mobile: string; devCode?: string }>('/api/auth/mobile/send', { method: 'POST' }),
   verifyMobile: (code: string) =>
     req<{ user: UserDto }>('/api/auth/mobile/verify', { method: 'POST', body: { code } }),
+  staffSignup: (body: StaffSignup) =>
+    req<{ user: UserDto }>('/api/auth/staff-signup', { method: 'POST', body }),
   me: () => req<{ user: UserDto }>('/api/auth/me'),
 };
 
 export const addressApi = {
   list: () => req<{ data: AddressDto[] }>('/api/addresses'),
   create: (body: AddressInput) => req<{ data: AddressDto }>('/api/addresses', { method: 'POST', body }),
+  update: (id: string, body: Partial<AddressInput>) =>
+    req<{ data: AddressDto }>(`/api/addresses/${id}`, { method: 'PATCH', body }),
   remove: (id: string) => req<void>(`/api/addresses/${id}`, { method: 'DELETE' }),
+};
+
+export const supportApi = {
+  thread: () => req<{ data: SupportThreadDto }>('/api/support'),
+  send: (body: string) =>
+    req<{ data: SupportThreadDto }>('/api/support/messages', { method: 'POST', body: { body } }),
+};
+
+export const supportAdminApi = {
+  list: () => req<{ data: SupportThreadSummaryDto[] }>('/api/admin/support'),
+  get: (id: string) => req<{ data: SupportThreadDto }>(`/api/admin/support/${id}`),
+  reply: (id: string, body: string) =>
+    req<{ data: SupportThreadDto }>(`/api/admin/support/${id}/reply`, { method: 'POST', body: { body } }),
+  setStatus: (id: string, status: 'open' | 'closed') =>
+    req<{ data: SupportThreadDto }>(`/api/admin/support/${id}`, { method: 'PATCH', body: { status } }),
 };
 
 export const orderApi = {
   create: (body: CreateOrderInput) => req<{ data: OrderDto }>('/api/orders', { method: 'POST', body }),
   get: (id: string) => req<{ data: OrderDto }>(`/api/orders/${id}`),
   list: () => req<{ data: OrderDto[] }>('/api/orders'),
+  requestReturn: (id: string, body: ReturnRequestInput) =>
+    req<{ data: OrderDto }>(`/api/orders/${id}/return`, { method: 'POST', body }),
+};
+
+export const paymentApi = {
+  /** Confirm a Razorpay checkout success server-side (signature-verified). */
+  verifyRazorpay: (body: { razorpayOrderId: string; razorpayPaymentId: string; signature: string }) =>
+    req<{ data: OrderDto }>('/api/payments/razorpay/verify', { method: 'POST', body }),
 };
 
 export const serviceabilityApi = (pincode: string) =>
@@ -158,6 +253,12 @@ export const serviceabilityApi = (pincode: string) =>
 
 export const brandApi = {
   list: () => req<{ data: BrandDto[] }>('/api/brands'),
+};
+
+/** Public product detail (used by compare to pull full specifications). */
+export const productApi = {
+  get: (slug: string) =>
+    req<{ data: ProductDetailDto }>(`/api/products/${encodeURIComponent(slug)}`),
 };
 
 export const buybackApi = {
@@ -224,8 +325,22 @@ export const reviewsAdminApi = {
 export const storeApi = (q?: string) =>
   req<{ data: StoreLocationDto[] }>(`/api/stores${q ? `?q=${encodeURIComponent(q)}` : ''}`);
 
+/** Store-pickup finder: stores ranked by pincode with availability for the SKUs. */
+export const pickupApi = (pincode: string, skus: string[]) =>
+  req<{ data: PickupOptionsDto }>(
+    `/api/stores/pickup?pincode=${encodeURIComponent(pincode)}&skus=${encodeURIComponent(skus.join(','))}`,
+  );
+
+/** Return drop-off: all stores + appointment slots (any store accepts returns). */
+export const dropoffApi = () => req<{ data: DropoffOptionsDto }>('/api/stores/dropoff-options');
+
 export const newsletterApi = (email: string) =>
   req<{ ok: boolean }>('/api/newsletter/subscribe', { method: 'POST', body: { email } });
+
+/** Public store policy (return window etc.). */
+export const settingsApi = {
+  get: () => req<{ data: StoreSettingsDto }>('/api/settings'),
+};
 
 /* ------------------------------------------------------------------ */
 /* Admin console                                                      */
@@ -233,11 +348,14 @@ export const newsletterApi = (email: string) =>
 
 /** Multipart upload (CSV import, media) — sends the auth header but lets the
  *  browser set the multipart boundary. */
-async function reqForm<T>(path: string, form: FormData): Promise<T> {
+async function reqForm<T>(path: string, form: FormData, isRetry = false): Promise<T> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;
   const res = await fetch(`${BASE}${path}`, { method: 'POST', headers, body: form });
+  if (res.status === 401 && token && !isRetry) {
+    if (await refreshTokens()) return reqForm<T>(path, form, true);
+  }
   const text = await res.text();
   const json: unknown = text ? JSON.parse(text) : null;
   if (!res.ok) {
@@ -289,6 +407,14 @@ export const catalogAdminApi = {
     form.append('file', file);
     return reqForm<{ data: ImportReport }>('/api/admin/catalog/products/import', form);
   },
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return reqForm<{ data: { url: string; publicId: string; width?: number; height?: number } }>(
+      '/api/admin/catalog/upload',
+      form,
+    );
+  },
 };
 
 export const ordersAdminApi = {
@@ -297,8 +423,31 @@ export const ordersAdminApi = {
   get: (id: string) => req<{ data: OrderDto }>(`/api/admin/orders/${id}`),
   updateStatus: (id: string, status: string) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/status`, { method: 'PATCH', body: { status } }),
+  markPaid: (id: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/mark-paid`, { method: 'POST' }),
   refund: (id: string, body: { amount?: number; reason?: string }) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/refund`, { method: 'POST', body }),
+  decideReturn: (id: string, body: ReturnDecision) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/return`, { method: 'POST', body }),
+  /** Returned item arrived + passed inspection → releases the refund/credit. */
+  markReturnReceived: (id: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/return/received`, { method: 'POST' }),
+  /** Move a booked return pickup through its milestones / update agent details. */
+  updateReturnPickup: (id: string, body: ReturnPickupUpdate) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/return/pickup`, { method: 'PATCH', body }),
+  /** Refunds/returns work queue with stage filter + summary tiles. */
+  listRefunds: (params: { page?: number; stage?: string; q?: string } = {}) =>
+    req<AdminRefundListDto>(`/api/admin/orders/refunds${qs(params)}`),
+  /** Confirm a manually-settled (COD bank/UPI) payout went out. */
+  completeRefund: (id: string, refundId: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/refunds/${encodeURIComponent(refundId)}/complete`, {
+      method: 'POST',
+    }),
+  /** "Check refund status" against the Razorpay gateway. */
+  syncRefund: (id: string, refundId: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/refunds/${encodeURIComponent(refundId)}/sync`, {
+      method: 'POST',
+    }),
   invoiceUrl: (id: string) => `${BASE}/api/admin/orders/${id}/invoice`,
 };
 
@@ -319,6 +468,15 @@ export const storesAdminApi = {
   update: (id: string, body: Partial<StoreInput>) =>
     req<{ data: StoreLocationDto }>(`/api/admin/stores/${id}`, { method: 'PATCH', body }),
   remove: (id: string) => req<void>(`/api/admin/stores/${id}`, { method: 'DELETE' }),
+  listStock: (id: string) => req<{ data: StoreStockDto[] }>(`/api/admin/stores/${id}/stock`),
+  setStock: (id: string, sku: string, stock: number) =>
+    req<{ data: StoreStockDto }>(`/api/admin/stores/${id}/stock`, {
+      method: 'PUT',
+      body: { sku, stock },
+    }),
+  /** One SKU's shelf stock across every store (catalog availability editor). */
+  stockBySku: (sku: string) =>
+    req<{ data: SkuStoreStockDto[] }>(`/api/admin/stores/stock?sku=${encodeURIComponent(sku)}`),
 };
 
 export const cmsAdminApi = {
@@ -338,6 +496,12 @@ export const cmsAdminApi = {
 
 export const dashboardApi = {
   get: () => req<{ data: DashboardDto }>('/api/admin/dashboard'),
+};
+
+export const settingsAdminApi = {
+  get: () => req<{ data: StoreSettingsDto }>('/api/admin/settings'),
+  update: (body: StoreSettingsInput) =>
+    req<{ data: StoreSettingsDto }>('/api/admin/settings', { method: 'PATCH', body }),
 };
 
 export const auditApi = {

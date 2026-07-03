@@ -34,10 +34,10 @@ export function PincodeCheck() {
 
   return (
     <div className="rounded-xl border border-border bg-card p-5">
-      <h3 className="flex items-center gap-2 font-semibold">
+      <h2 className="flex items-center gap-2 font-semibold">
         <MapPin className="h-4 w-4 text-primary" aria-hidden />
         Delivery
-      </h3>
+      </h2>
       <form onSubmit={submit} className="mt-3 flex gap-2">
         <input
           value={pincode}

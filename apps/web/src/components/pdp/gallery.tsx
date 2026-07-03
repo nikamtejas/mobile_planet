@@ -16,6 +16,7 @@ export function Gallery({ title, images }: { title: string; images: ProductImage
           imageUrl={current?.url}
           className="h-full w-full"
           sizes="(max-width: 1024px) 100vw, 40vw"
+          priority
         />
       </div>
       {images.length > 1 && (

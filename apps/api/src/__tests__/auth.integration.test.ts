@@ -19,10 +19,16 @@ afterAll(async () => {
   await mongod.stop();
 });
 
-describe('auth flow (OTP + JWT + refresh rotation + RBAC)', () => {
-  const mobile = '9876543210';
+describe('auth flow (register + OTP login + JWT + refresh rotation + RBAC)', () => {
+  const person = {
+    name: 'Test User',
+    email: 'test@example.com',
+    mobile: '9876543210',
+    password: 'secret123',
+  };
   let accessToken = '';
   let refreshToken = '';
+  let devMobileCode = '';
 
   it('returns 422 with zod messages on invalid input', async () => {
     const res = await request(app).post('/api/auth/otp/request').send({ mobile: '123' });
@@ -31,26 +37,42 @@ describe('auth flow (OTP + JWT + refresh rotation + RBAC)', () => {
     expect(res.body.error.details.fieldErrors.mobile).toBeTruthy();
   });
 
-  it('registers/logs in via OTP and returns tokens', async () => {
-    const requested = await request(app).post('/api/auth/otp/request').send({ mobile });
-    expect(requested.status).toBe(200);
-    expect(requested.body.mobile).toBe('+919876543210');
-    const code: string = requested.body.devCode;
-    expect(code).toMatch(/^\d{6}$/);
+  it('rejects OTP login for an unregistered mobile (must sign up first)', async () => {
+    const res = await request(app).post('/api/auth/otp/request').send({ mobile: person.mobile });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_REGISTERED');
+  });
 
-    const verified = await request(app).post('/api/auth/otp/verify').send({ mobile, code });
-    expect(verified.status).toBe(200);
-    accessToken = verified.body.accessToken;
-    refreshToken = verified.body.refreshToken;
+  it('registers with name + email + mobile + password and returns tokens', async () => {
+    const res = await request(app).post('/api/auth/register').send(person);
+    expect(res.status).toBe(201);
+    accessToken = res.body.accessToken;
+    refreshToken = res.body.refreshToken;
+    devMobileCode = res.body.devMobileCode;
     expect(accessToken).toBeTruthy();
     expect(refreshToken).toBeTruthy();
+    expect(res.body.user.mobile).toBe('+919876543210');
+    expect(res.body.user.roles).toContain('customer');
+    expect(devMobileCode).toMatch(/^\d{6}$/);
+  });
+
+  it('logs in via OTP once the mobile is registered', async () => {
+    // Reuse the OTP registration dispatched (avoids the resend cooldown).
+    const verified = await request(app)
+      .post('/api/auth/otp/verify')
+      .send({ mobile: person.mobile, code: devMobileCode });
+    expect(verified.status).toBe(200);
+    expect(verified.body.accessToken).toBeTruthy();
     expect(verified.body.user.mobile).toBe('+919876543210');
-    expect(verified.body.user.roles).toContain('customer');
     expect(verified.body.user.mobileVerified).toBe(true);
   });
 
   it('rejects a wrong OTP with 401', async () => {
-    await request(app).post('/api/auth/otp/request').send({ mobile: '9000000001' });
+    // A second registered account gives a fresh active OTP to test against.
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .send({ name: 'Two', email: 'two@example.com', mobile: '9000000001', password: 'secret123' });
+    expect(reg.status).toBe(201);
     const res = await request(app)
       .post('/api/auth/otp/verify')
       .send({ mobile: '9000000001', code: '000000' });

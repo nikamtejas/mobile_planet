@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { AlertTriangle } from 'lucide-react';
-import { dashboardApi } from '@/lib/client-api';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { useAuth } from '@/providers/auth';
+import { dashboardApi, settingsAdminApi } from '@/lib/client-api';
+import { Button } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { DashboardDto } from '@mobile-planet/types';
@@ -15,6 +17,70 @@ function Kpi({ label, value, sub }: { label: string; value: string; sub?: string
       <p className="mt-1 text-2xl font-extrabold">{value}</p>
       {sub && <p className="text-xs text-muted-foreground">{sub}</p>}
     </div>
+  );
+}
+
+/** Store policy card — the return window customers get after delivery. */
+function PolicyCard() {
+  const { user } = useAuth();
+  const isAdmin = user?.roles.includes('admin') ?? false;
+  const [days, setDays] = useState('');
+  const [saved, setSaved] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    void settingsAdminApi
+      .get()
+      .then((r) => {
+        setSaved(r.data.returnWindowDays);
+        setDays(String(r.data.returnWindowDays));
+      })
+      .catch(() => undefined);
+  }, [isAdmin]);
+
+  if (!isAdmin) return null;
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await settingsAdminApi.update({ returnWindowDays: Number(days) });
+      setSaved(r.data.returnWindowDays);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Could not save');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-border bg-card p-4">
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-bold">
+        <RotateCcw className="h-4 w-4" aria-hidden />
+        Return policy
+      </h2>
+      <p className="mb-3 text-xs text-muted-foreground">
+        Customers can request a refund or exchange within this many days after delivery. Currently:{' '}
+        <span className="font-semibold text-foreground">{saved ?? '…'} days</span>.
+      </p>
+      <form onSubmit={save} className="flex items-center gap-2">
+        <input
+          className="h-9 w-20 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          inputMode="numeric"
+          value={days}
+          onChange={(e) => setDays(e.target.value.replace(/\D/g, '').slice(0, 2))}
+          aria-label="Return window in days"
+        />
+        <span className="text-sm text-muted-foreground">days</span>
+        <Button type="submit" size="sm" disabled={busy || !days || Number(days) === saved}>
+          {busy ? 'Saving…' : 'Save'}
+        </Button>
+      </form>
+      {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
+    </section>
   );
 }
 
@@ -39,20 +105,32 @@ export function DashboardView() {
       <h1 className="text-2xl font-extrabold">Dashboard</h1>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Kpi label="Paid orders" value={String(data.totals.orders)} />
-        <Kpi label="Revenue" value={formatInr(data.totals.revenue)} sub="all-time, paid" />
+        <Kpi label="Orders" value={String(data.totals.orders)} sub="paid + COD in fulfilment" />
+        <Kpi label="Revenue" value={formatInr(data.totals.revenue)} sub="all-time, paid + COD" />
         <Kpi label="Buyback value" value={formatInr(data.buyback.value)} sub={`${data.buyback.total} requests`} />
         <Kpi label="Pending reviews" value={String(data.totals.pendingReviews)} />
       </div>
 
       <section className="rounded-xl border border-border bg-card p-4">
         <h2 className="mb-3 text-sm font-bold">Sales — last 14 days</h2>
-        <div className="flex h-40 items-end gap-1">
+        <div className="flex items-end gap-1">
           {data.salesByDay.map((d) => (
-            <div key={d.date} className="group relative flex flex-1 flex-col items-center justify-end">
+            <div key={d.date} className="group flex flex-1 flex-col items-center justify-end">
+              {d.orders > 0 && (
+                <span className="mb-0.5 text-[10px] font-bold tabular-nums text-primary">
+                  {d.orders}
+                </span>
+              )}
+              {/* Pixel heights: a % here resolves against an auto-height column and
+                  collapses to 0, so the bars never render. 140px = chart area. */}
               <div
-                className="w-full rounded-t bg-primary/80 transition-colors group-hover:bg-primary"
-                style={{ height: `${(d.revenue / maxRev) * 100}%` }}
+                className={cn(
+                  'w-full rounded-t transition-colors',
+                  d.revenue > 0 ? 'bg-primary/80 group-hover:bg-primary' : 'bg-muted',
+                )}
+                style={{
+                  height: d.revenue > 0 ? Math.max(4, Math.round((d.revenue / maxRev) * 140)) : 2,
+                }}
                 title={`${d.date}: ${formatInr(d.revenue)} · ${d.orders} orders`}
               />
               <span className="mt-1 text-[9px] text-muted-foreground">{d.date.slice(8)}</span>
@@ -60,6 +138,8 @@ export function DashboardView() {
           ))}
         </div>
       </section>
+
+      <PolicyCard />
 
       <div className="grid gap-6 md:grid-cols-2">
         <section className="rounded-xl border border-border bg-card p-4">

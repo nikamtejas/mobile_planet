@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { useCart } from '@/providers/cart';
-import { addressApi, buybackApi, orderApi } from '@/lib/client-api';
+import { addressApi, buybackApi, orderApi, paymentApi, pickupApi } from '@/lib/client-api';
+import { track } from '@/lib/analytics';
 import { OrderSummary } from './order-summary';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
@@ -16,6 +17,7 @@ import type {
   BuybackRequestDto,
   OrderTotals,
   PaymentMethod,
+  PickupOptionsDto,
 } from '@mobile-planet/types';
 
 interface RazorpayOptions {
@@ -29,6 +31,13 @@ interface RazorpayOptions {
   theme?: { color?: string };
   modal?: { ondismiss?: () => void };
   prefill?: { contact?: string };
+  config?: {
+    display: {
+      blocks: Record<string, { name: string; instruments: { method: string }[] }>;
+      sequence: string[];
+      preferences: { show_default_blocks: boolean };
+    };
+  };
 }
 declare global {
   interface Window {
@@ -58,7 +67,7 @@ const emptyForm = (phone: string): AddressInput => ({
 
 export function CheckoutView() {
   const { isAuthed, hydrated, user } = useAuth();
-  const { cart, refresh } = useCart();
+  const { cart, refresh, applyCoupon, removeCoupon } = useCart();
   const router = useRouter();
 
   const [addresses, setAddresses] = useState<AddressDto[]>([]);
@@ -70,17 +79,36 @@ export function CheckoutView() {
   const [error, setError] = useState<string | null>(null);
   const [buybacks, setBuybacks] = useState<BuybackRequestDto[]>([]);
   const [selectedBuyback, setSelectedBuyback] = useState('');
+  const [couponCode, setCouponCode] = useState('');
+  const [couponError, setCouponError] = useState<string | null>(null);
+
+  // Fulfilment: courier delivery vs in-store pickup with an appointment.
+  const [fulfilMode, setFulfilMode] = useState<'delivery' | 'pickup'>('delivery');
+  const [pickupPincode, setPickupPincode] = useState('');
+  const [pickupOptions, setPickupOptions] = useState<PickupOptionsDto | null>(null);
+  const [pickupStoreId, setPickupStoreId] = useState('');
+  const [pickupSlot, setPickupSlot] = useState('');
+  const [pickupLoading, setPickupLoading] = useState(false);
 
   useEffect(() => {
     if (hydrated && !isAuthed) router.replace('/login?next=/checkout');
   }, [hydrated, isAuthed, router]);
+
+  // Conversion funnel: fire once when checkout opens with items in the cart.
+  useEffect(() => {
+    if (cart && cart.items.length > 0) track('begin_checkout', { value: cart.totals.total });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cart !== null]);
 
   useEffect(() => {
     if (!isAuthed) return;
     void addressApi.list().then((r) => {
       setAddresses(r.data);
       const def = r.data.find((a) => a.isDefault) ?? r.data[0];
-      if (def) setSelected(def.id);
+      if (def) {
+        setSelected(def.id);
+        setPickupPincode((p) => p || def.pincode); // prefill the store finder
+      }
       if (r.data.length === 0) setShowForm(true);
     });
     void buybackApi.applicable().then((r) => setBuybacks(r.data));
@@ -104,16 +132,51 @@ export function CheckoutView() {
     }
   };
 
+  const applyCouponHandler = async (e: FormEvent) => {
+    e.preventDefault();
+    setCouponError(null);
+    try {
+      await applyCoupon(couponCode.trim());
+      setCouponCode('');
+    } catch (err) {
+      setCouponError(err instanceof Error ? err.message : 'Invalid coupon');
+    }
+  };
+
+  const findStores = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!cart || cart.items.length === 0) return;
+    setPickupLoading(true);
+    setError(null);
+    try {
+      const r = await pickupApi(pickupPincode, cart.items.map((i) => i.sku));
+      setPickupOptions(r.data);
+      const firstAvailable = r.data.stores.find((s) => s.available);
+      setPickupStoreId(firstAvailable?.store.id ?? '');
+      setPickupSlot('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not find stores');
+    } finally {
+      setPickupLoading(false);
+    }
+  };
+
   const placeOrder = async () => {
-    if (!selected) {
+    if (fulfilMode === 'delivery' && !selected) {
       setError('Please select a delivery address');
+      return;
+    }
+    if (fulfilMode === 'pickup' && (!pickupStoreId || !pickupSlot)) {
+      setError('Pick a store and an appointment slot');
       return;
     }
     setBusy(true);
     setError(null);
     try {
       const { data: order } = await orderApi.create({
-        addressId: selected,
+        ...(fulfilMode === 'pickup'
+          ? { pickup: { storeId: pickupStoreId, slot: pickupSlot } }
+          : { addressId: selected }),
         paymentMethod: method,
         ...(selectedBuyback ? { buybackRequestId: selectedBuyback } : {}),
       });
@@ -137,7 +200,40 @@ export function CheckoutView() {
         name: 'Mobile Planet',
         description: `Order ${order.orderNo}`,
         theme: { color: '#15803d' },
-        handler: () => router.push(`/order/${order.id}`),
+        // Pin UPI to the top of the modal (India-first), keeping the default
+        // method blocks below. Razorpay silently hides the block if UPI is not
+        // enabled on the merchant account (Dashboard → Payment Methods).
+        config: {
+          display: {
+            blocks: { upi: { name: 'Pay via UPI', instruments: [{ method: 'upi' }] } },
+            sequence: ['block.upi'],
+            preferences: { show_default_blocks: true },
+          },
+        },
+        // Success: confirm server-side via the signature Razorpay hands back,
+        // so the order flips to paid immediately (the webhook is the backstop).
+        handler: (r) => {
+          void (async () => {
+            const p = r as {
+              razorpay_order_id?: string;
+              razorpay_payment_id?: string;
+              razorpay_signature?: string;
+            };
+            try {
+              if (p.razorpay_order_id && p.razorpay_payment_id && p.razorpay_signature) {
+                await paymentApi.verifyRazorpay({
+                  razorpayOrderId: p.razorpay_order_id,
+                  razorpayPaymentId: p.razorpay_payment_id,
+                  signature: p.razorpay_signature,
+                });
+              }
+            } catch {
+              // Verification failed client-side — the webhook will settle it.
+            }
+            await refresh();
+            router.push(`/order/${order.id}`);
+          })();
+        },
         modal: { ondismiss: () => router.push(`/order/${order.id}`) },
         ...(user?.mobile ? { prefill: { contact: user.mobile } } : {}),
       });
@@ -177,6 +273,129 @@ export function CheckoutView() {
       <h1 className="mb-6 text-2xl font-extrabold">Checkout</h1>
       <div className="grid gap-8 lg:grid-cols-[1fr_340px]">
         <div className="space-y-6">
+          <section>
+            <h2 className="mb-3 font-semibold">How would you like to get it?</h2>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {(
+                [
+                  { mode: 'delivery', title: 'Home delivery', desc: 'Courier to your address' },
+                  { mode: 'pickup', title: 'Store pickup', desc: 'Collect at a nearby store' },
+                ] as const
+              ).map((opt) => (
+                <label
+                  key={opt.mode}
+                  className={cn(
+                    'flex cursor-pointer items-start gap-3 rounded-lg border p-3',
+                    fulfilMode === opt.mode ? 'border-primary bg-primary/5' : 'border-border',
+                  )}
+                >
+                  <input
+                    type="radio"
+                    name="fulfil"
+                    className="mt-1 cursor-pointer accent-[hsl(var(--primary))]"
+                    checked={fulfilMode === opt.mode}
+                    onChange={() => setFulfilMode(opt.mode)}
+                  />
+                  <span className="text-sm">
+                    <span className="font-semibold">{opt.title}</span>
+                    <br />
+                    <span className="text-muted-foreground">{opt.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </section>
+
+          {fulfilMode === 'pickup' && (
+            <section>
+              <h2 className="mb-3 font-semibold">Pick a store</h2>
+              <form onSubmit={findStores} className="flex gap-2">
+                <input
+                  className={cn(inputCls, 'w-40')}
+                  inputMode="numeric"
+                  placeholder="Your pincode"
+                  value={pickupPincode}
+                  onChange={(e) => setPickupPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  aria-label="Pincode"
+                />
+                <Button type="submit" size="sm" variant="outline" disabled={pickupLoading || pickupPincode.length !== 6}>
+                  {pickupLoading ? 'Searching…' : 'Find stores'}
+                </Button>
+              </form>
+
+              {pickupOptions && (
+                <div className="mt-3 space-y-2">
+                  {pickupOptions.stores.map(({ store, available, unavailableSkus }) => (
+                    <label
+                      key={store.id}
+                      className={cn(
+                        'flex items-start gap-3 rounded-lg border p-3',
+                        !available && 'opacity-60',
+                        available && 'cursor-pointer',
+                        pickupStoreId === store.id ? 'border-primary bg-primary/5' : 'border-border',
+                      )}
+                    >
+                      <input
+                        type="radio"
+                        name="pickupStore"
+                        className="mt-1 cursor-pointer accent-[hsl(var(--primary))]"
+                        disabled={!available}
+                        checked={pickupStoreId === store.id}
+                        onChange={() => setPickupStoreId(store.id)}
+                      />
+                      <span className="min-w-0 flex-1 text-sm">
+                        <span className="font-semibold">{store.name}</span>
+                        <br />
+                        <span className="text-muted-foreground">
+                          {store.address}, {store.city} - {store.pincode}
+                          {store.hours ? ` · ${store.hours}` : ''}
+                        </span>
+                      </span>
+                      <span
+                        className={cn(
+                          'shrink-0 rounded px-2 py-0.5 text-xs font-medium',
+                          available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                        )}
+                      >
+                        {available
+                          ? 'Available'
+                          : `${unavailableSkus.length} item${unavailableSkus.length > 1 ? 's' : ''} unavailable`}
+                      </span>
+                    </label>
+                  ))}
+                  {pickupOptions.stores.every((s) => !s.available) && (
+                    <p className="text-sm text-muted-foreground">
+                      No store has all your items in stock — try home delivery instead.
+                    </p>
+                  )}
+
+                  {pickupStoreId && (
+                    <div className="pt-2">
+                      <p className="mb-1 text-sm font-medium">Pickup appointment</p>
+                      <select
+                        className={cn(inputCls, 'cursor-pointer sm:max-w-xs')}
+                        value={pickupSlot}
+                        onChange={(e) => setPickupSlot(e.target.value)}
+                        aria-label="Appointment slot"
+                      >
+                        <option value="">Choose a slot…</option>
+                        {pickupOptions.slots.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Bring a valid ID and your order number to collect the phone.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {fulfilMode === 'delivery' && (
           <section>
             <h2 className="mb-3 font-semibold">Delivery address</h2>
             <div className="space-y-2">
@@ -232,6 +451,7 @@ export function CheckoutView() {
               </button>
             )}
           </section>
+          )}
 
           <section>
             <h2 className="mb-3 font-semibold">Payment method</h2>
@@ -255,6 +475,41 @@ export function CheckoutView() {
                 </label>
               ))}
             </div>
+          </section>
+
+          <section>
+            <h2 className="mb-3 font-semibold">Have a coupon?</h2>
+            {cart?.totals.couponCode ? (
+              <div className="flex items-center justify-between rounded-lg border border-primary/40 bg-primary/5 p-3 text-sm">
+                <span>
+                  <span className="font-semibold text-primary">{cart.totals.couponCode}</span> applied
+                  {cart.totals.discount > 0 && (
+                    <span className="text-muted-foreground"> · you save {formatInr(cart.totals.discount)}</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void removeCoupon()}
+                  className="cursor-pointer text-sm font-medium text-muted-foreground hover:text-destructive"
+                >
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={applyCouponHandler} className="flex gap-2">
+                <input
+                  className={cn(inputCls, 'flex-1 uppercase')}
+                  placeholder="Enter coupon code"
+                  value={couponCode}
+                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                  aria-label="Coupon code"
+                />
+                <Button type="submit" size="sm" variant="outline" disabled={!couponCode.trim()}>
+                  Apply
+                </Button>
+              </form>
+            )}
+            {couponError && <p className="mt-2 text-sm text-destructive">{couponError}</p>}
           </section>
 
           {buybacks.length > 0 && (

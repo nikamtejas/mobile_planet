@@ -29,6 +29,17 @@ const addressSnapshotSchema = new Schema(
   { _id: false },
 );
 
+/** How the order is fulfilled: courier delivery (default) or in-store pickup. */
+const fulfilmentSchema = new Schema(
+  {
+    mode: { type: String, enum: ['delivery', 'pickup'], default: 'delivery' },
+    storeId: { type: Schema.Types.ObjectId, ref: 'StoreLocation' },
+    storeName: { type: String },
+    slot: { type: String }, // appointment window, e.g. "Fri, 4 Jul · 11:00 AM – 1:00 PM"
+  },
+  { _id: false },
+);
+
 const totalsSchema = new Schema(
   {
     subtotal: { type: Number, required: true },
@@ -59,12 +70,89 @@ const timelineSchema = new Schema(
   { _id: false },
 );
 
+const PICKUP_STATUSES = ['scheduled', 'agent_assigned', 'out_for_pickup', 'picked_up', 'failed'];
+
+const returnPickupEventSchema = new Schema(
+  {
+    status: { type: String, enum: PICKUP_STATUSES, required: true },
+    at: { type: Date, default: Date.now },
+    location: { type: String },
+    note: { type: String },
+  },
+  { _id: false },
+);
+
+/** Reverse pickup for a return: booked through a carrier adapter on approval
+ *  ('internal' field team today, DHL later), then tracked milestone by
+ *  milestone so the customer sees agent/location/ETA like a forward shipment. */
+const returnPickupSchema = new Schema(
+  {
+    carrier: { type: String, enum: ['internal', 'dhl'], default: 'internal' },
+    trackingId: { type: String, required: true },
+    status: { type: String, enum: PICKUP_STATUSES, default: 'scheduled' },
+    agentName: { type: String },
+    agentPhone: { type: String },
+    lastLocation: { type: String }, // last reported agent location
+    expectedAt: { type: Date }, // when the customer should expect the agent
+    events: { type: [returnPickupEventSchema], default: [] },
+  },
+  { _id: false },
+);
+
+/** Customer-initiated return: money back ('refund') or store credit ('exchange').
+ *  requested → approved (item travels back) → received (refund/credit issued),
+ *  or rejected. The item returns via courier pickup or store drop-off. */
+const returnRequestSchema = new Schema(
+  {
+    type: { type: String, enum: ['refund', 'exchange'], required: true },
+    status: {
+      type: String,
+      enum: ['requested', 'approved', 'received', 'rejected'],
+      default: 'requested',
+    },
+    reason: { type: String, required: true },
+    method: { type: String, enum: ['pickup', 'dropoff'], default: 'pickup' },
+    storeId: { type: Schema.Types.ObjectId, ref: 'StoreLocation' }, // dropoff only
+    storeName: { type: String },
+    dropSlot: { type: String }, // appointment window, e.g. "Fri, 4 Jul · 11:00 AM – 1:00 PM"
+    requestedAt: { type: Date, default: Date.now },
+    receivedAt: { type: Date },
+    resolvedAt: { type: Date },
+    creditCouponCode: { type: String }, // exchange: coupon issued once received
+    pickup: { type: returnPickupSchema }, // pickup returns: booked on approval
+  },
+  { _id: false },
+);
+
+/** One tracked refund. Manual (COD) payouts stay 'initiated' until ops confirms
+ *  the transfer; Razorpay refunds are 'processing' until the gateway reports
+ *  processed. Amounts in paise. */
+const refundRecordSchema = new Schema(
+  {
+    refundId: { type: String, required: true },
+    gateway: { type: String, enum: ['razorpay', 'manual', 'store_credit'], required: true },
+    amount: { type: Number, required: true },
+    status: {
+      type: String,
+      enum: ['initiated', 'processing', 'completed', 'failed'],
+      default: 'initiated',
+    },
+    reason: { type: String },
+    initiatedAt: { type: Date, default: Date.now },
+    expectedBy: { type: Date }, // when the customer should see the money
+    completedAt: { type: Date },
+    failReason: { type: String },
+  },
+  { _id: false },
+);
+
 const orderSchema = new Schema(
   {
     orderNo: { type: String, required: true, unique: true },
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     items: { type: [orderItemSchema], required: true },
     address: { type: addressSnapshotSchema, required: true },
+    fulfilment: { type: fulfilmentSchema, default: () => ({ mode: 'delivery' }) },
     totals: { type: totalsSchema, required: true },
 
     paymentMethod: { type: String, enum: ['cod', 'razorpay'], required: true },
@@ -85,12 +173,17 @@ const orderSchema = new Schema(
     paidAt: { type: Date },
     buybackRequestId: { type: Schema.Types.ObjectId, ref: 'BuybackRequest' },
 
-    // Refunds (Razorpay refund id, or manual for COD). Amount in paise.
+    // Refund aggregates (kept in sync with the `refunds` records below).
     refundStatus: { type: String, enum: ['none', 'partial', 'full'], default: 'none' },
     refundId: { type: String },
     refundAmount: { type: Number, default: 0 },
     refundReason: { type: String },
     refundedAt: { type: Date },
+
+    // Individual tracked refunds (an order can accumulate several partials).
+    refunds: { type: [refundRecordSchema], default: [] },
+
+    returnRequest: { type: returnRequestSchema },
 
     invoicePath: { type: String }, // local file path on disk
     timeline: { type: [timelineSchema], default: [] },

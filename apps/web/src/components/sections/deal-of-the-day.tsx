@@ -7,7 +7,11 @@ import { buttonVariants } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 export async function DealOfTheDay() {
-  const { data } = await fetchProducts('sort=discount&limit=1');
+  let { data } = await fetchProducts('sort=discount&limit=1');
+  // An empty result usually means the cache captured a response while the API
+  // was down — retry uncached so the deal reappears without waiting out the
+  // revalidate window.
+  if (!data[0]) ({ data } = await fetchProducts('sort=discount&limit=1', 0));
   const p = data[0];
   if (!p) return null;
   return (

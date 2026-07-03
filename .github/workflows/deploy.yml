@@ -1,0 +1,96 @@
+name: Deploy
+
+# Staging: every push to main (after CI passes).
+# Production: publish a GitHub Release (or run manually) — gated by the
+# `production` environment, so add required reviewers there for a manual gate.
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        options: [staging, production]
+        default: staging
+
+concurrency:
+  group: deploy-${{ github.event_name == 'push' && 'staging' || inputs.environment || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: pre-deploy checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm --filter @mobile-planet/api build
+      - run: pnpm --filter @mobile-planet/web build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:4000
+
+  deploy-staging:
+    name: deploy → staging
+    needs: checks
+    if: github.event_name == 'push' || inputs.environment == 'staging'
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.STAGING_WEB_URL }}
+    steps:
+      # Provider-agnostic: both hooks are "deploy hook" URLs (Vercel / Render /
+      # Railway all offer these). Set them as environment secrets on `staging`.
+      - name: Trigger web deploy
+        run: curl -fsS -X POST "$HOOK" -o /dev/null
+        env:
+          HOOK: ${{ secrets.WEB_DEPLOY_HOOK_URL }}
+      - name: Trigger API deploy
+        run: curl -fsS -X POST "$HOOK" -o /dev/null
+        env:
+          HOOK: ${{ secrets.API_DEPLOY_HOOK_URL }}
+      - name: Wait for API health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "${{ vars.STAGING_API_URL }}/health" >/dev/null 2>&1; then
+              echo "API healthy"; exit 0
+            fi
+            sleep 10
+          done
+          echo "API failed to become healthy in 5 minutes" >&2; exit 1
+
+  deploy-production:
+    name: deploy → production
+    needs: checks
+    if: github.event_name == 'release' || inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    environment:
+      name: production # add required reviewers in repo settings for a manual gate
+      url: ${{ vars.PROD_WEB_URL }}
+    steps:
+      - name: Trigger web deploy
+        run: curl -fsS -X POST "$HOOK" -o /dev/null
+        env:
+          HOOK: ${{ secrets.WEB_DEPLOY_HOOK_URL }}
+      - name: Trigger API deploy
+        run: curl -fsS -X POST "$HOOK" -o /dev/null
+        env:
+          HOOK: ${{ secrets.API_DEPLOY_HOOK_URL }}
+      - name: Wait for API health
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "${{ vars.PROD_API_URL }}/health" >/dev/null 2>&1; then
+              echo "API healthy"; exit 0
+            fi
+            sleep 10
+          done
+          echo "API failed to become healthy in 5 minutes" >&2; exit 1

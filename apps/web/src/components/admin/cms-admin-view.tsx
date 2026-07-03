@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { cmsAdminApi } from '@/lib/client-api';
+import { ImageUpload } from './image-upload';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -51,7 +52,7 @@ function BannerRow({ b, onChanged }: { b: BannerDto; onChanged: () => void }) {
         <Badge variant={b.active ? 'success' : 'outline'}>{b.active ? 'live' : 'off'}</Badge>
       </div>
       <input className={cn(inputCls, 'w-full')} placeholder="Subtitle" value={f.subtitle} onChange={(e) => setF({ ...f, subtitle: e.target.value })} />
-      <input className={cn(inputCls, 'w-full')} placeholder="Image URL" value={f.imageUrl} onChange={(e) => setF({ ...f, imageUrl: e.target.value })} />
+      <ImageUpload value={f.imageUrl || undefined} onChange={(url) => setF({ ...f, imageUrl: url ?? '' })} label="banner image" />
       <div className="flex flex-wrap gap-2">
         <input className={cn(inputCls, 'w-40')} placeholder="CTA text" value={f.ctaText} onChange={(e) => setF({ ...f, ctaText: e.target.value })} />
         <input className={cn(inputCls, 'w-56')} placeholder="CTA href" value={f.ctaHref} onChange={(e) => setF({ ...f, ctaHref: e.target.value })} />

@@ -1,16 +1,18 @@
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import type {
   AuthTokens,
   AuthTokensWithDev,
   RegisterInput,
   Role,
+  StaffSignup,
   UserDto,
 } from '@mobile-planet/types';
 import { env } from '../config/env';
 import { ApiError } from '../utils/errors';
 import { normalizeMobile } from '../utils/mobile';
 import { generateOtp } from '../utils/otp';
-import { getSmsSender } from './sms';
+import { consoleSmsSender, getSmsSender } from './sms';
 import { getEmailSender } from './email';
 import { verifyGoogleIdToken } from './google';
 import {
@@ -30,6 +32,16 @@ const BCRYPT_ROUNDS = 10;
 /** Whether the SMS/email stubs may echo the code back to the caller (dev only). */
 const exposeSmsCode = env.NODE_ENV !== 'production' && env.SMS_PROVIDER === 'console';
 const exposeEmailCode = env.NODE_ENV !== 'production' && env.EMAIL_PROVIDER === 'console';
+
+/**
+ * Seeded demo accounts (+91 99999 000xx — admin/catalog/ops/customer). Real SMS
+ * gateways cannot deliver to these fake numbers, so outside production their OTPs
+ * go to the server console and are echoed back as devCode regardless of
+ * SMS_PROVIDER. Production behaviour is unchanged.
+ */
+function isDemoMobile(mobile: string): boolean {
+  return env.NODE_ENV !== 'production' && /^\+9199999000\d{2}$/.test(mobile);
+}
 
 function toUserDto(user: UserDoc): UserDto {
   return {
@@ -80,7 +92,7 @@ async function issueMobileOtp(normalized: string): Promise<string> {
     codeHash: await bcrypt.hash(code, BCRYPT_ROUNDS),
     expiresAt: new Date(Date.now() + env.OTP_TTL * 1000),
   });
-  await getSmsSender().sendOtp(normalized, code);
+  await (isDemoMobile(normalized) ? consoleSmsSender : getSmsSender()).sendOtp(normalized, code);
   return code;
 }
 
@@ -162,21 +174,32 @@ async function consumeEmailOtp(email: string, code: string): Promise<void> {
 
 export async function requestOtp(mobile: string): Promise<{ mobile: string; devCode?: string }> {
   const normalized = normalizeMobile(mobile);
+  // OTP is a login shortcut for existing accounts only — new users must sign up
+  // first (so we capture their name + email).
+  const user = await UserModel.findOne({ mobile: normalized });
+  if (!user) {
+    throw new ApiError(404, 'NOT_REGISTERED', 'No account found for this mobile. Please sign up first.');
+  }
   const code = await issueMobileOtp(normalized);
-  return { mobile: normalized, ...(exposeSmsCode ? { devCode: code } : {}) };
+  return {
+    mobile: normalized,
+    ...(exposeSmsCode || isDemoMobile(normalized) ? { devCode: code } : {}),
+  };
 }
 
 export async function verifyOtp(mobile: string, code: string): Promise<AuthTokens> {
   const normalized = normalizeMobile(mobile);
+
+  const user = await UserModel.findOne({ mobile: normalized });
+  if (!user) {
+    throw new ApiError(404, 'NOT_REGISTERED', 'No account found for this mobile. Please sign up first.');
+  }
+
   await consumeMobileOtp(normalized, code);
-
-  const user = await UserModel.findOneAndUpdate(
-    { mobile: normalized },
-    { $setOnInsert: { mobile: normalized, roles: ['customer'] }, $set: { mobileVerified: true } },
-    { upsert: true, new: true },
-  );
-  if (!user) throw new ApiError(500, 'USER_UPSERT_FAILED', 'Could not create user.');
-
+  if (!user.mobileVerified) {
+    user.mobileVerified = true;
+    await user.save();
+  }
   return issueTokens(user);
 }
 
@@ -234,6 +257,46 @@ export async function loginWithPassword(identifier: string, password: string): P
   return issueTokens(user);
 }
 
+/* --------------------- Staff signup (secret key) --------------------- */
+
+/**
+ * Create a staff account (admin/catalog/ops) authorised by ADMIN_SETUP_KEY.
+ * If an account with that mobile/email already exists, the role is added to it
+ * (password untouched); otherwise a fresh, pre-verified account is created.
+ */
+export async function createStaffWithKey(input: StaffSignup): Promise<UserDto> {
+  if (!env.ADMIN_SETUP_KEY) {
+    throw new ApiError(503, 'SETUP_DISABLED', 'Staff signup is not configured on this server.');
+  }
+  const given = Buffer.from(input.secretKey);
+  const expected = Buffer.from(env.ADMIN_SETUP_KEY);
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    throw new ApiError(401, 'BAD_SETUP_KEY', 'Invalid secret key.');
+  }
+
+  const mobile = normalizeMobile(input.mobile);
+  const email = input.email.toLowerCase().trim();
+
+  let user = await UserModel.findOne({ $or: [{ mobile }, { email }] });
+  if (user) {
+    // Existing account → grant the role, keep credentials as they are.
+    const roles = new Set<Role>([...(user.roles as Role[]), input.role]);
+    user.roles = [...roles];
+    await user.save();
+  } else {
+    user = await UserModel.create({
+      name: input.name,
+      email,
+      mobile,
+      passwordHash: await bcrypt.hash(input.password, BCRYPT_ROUNDS),
+      roles: [input.role, 'customer'],
+      mobileVerified: true, // staff accounts are created pre-verified
+      emailVerified: true,
+    });
+  }
+  return toUserDto(user);
+}
+
 /* --------------------- Email / mobile verification --------------------- */
 
 export async function sendEmailVerification(userId: string): Promise<{ email: string; devCode?: string }> {
@@ -265,7 +328,10 @@ export async function sendMobileVerification(userId: string): Promise<{ mobile: 
   if (user.mobileVerified) throw new ApiError(400, 'MOBILE_ALREADY_VERIFIED', 'Mobile is already verified.');
 
   const code = await issueMobileOtp(user.mobile);
-  return { mobile: user.mobile, ...(exposeSmsCode ? { devCode: code } : {}) };
+  return {
+    mobile: user.mobile,
+    ...(exposeSmsCode || isDemoMobile(user.mobile) ? { devCode: code } : {}),
+  };
 }
 
 export async function verifyMobile(userId: string, code: string): Promise<UserDto> {

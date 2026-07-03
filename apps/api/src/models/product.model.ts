@@ -20,6 +20,27 @@ const refurbSchema = new Schema(
   { _id: false },
 );
 
+/** Real-world specifications shoppers compare (all optional — partial data renders fine). */
+const specsSchema = new Schema(
+  {
+    displaySizeInch: Number,
+    displayType: String,
+    refreshRateHz: Number,
+    resolution: String,
+    processor: String,
+    rearCamera: String,
+    frontCamera: String,
+    batteryMah: Number,
+    chargingW: Number,
+    os: String,
+    weightG: Number,
+    sim: String,
+    expandableStorage: Boolean,
+    nfc: Boolean,
+  },
+  { _id: false },
+);
+
 const productSchema = new Schema(
   {
     title: { type: String, required: true, trim: true },
@@ -29,6 +50,7 @@ const productSchema = new Schema(
     categoryId: { type: Schema.Types.ObjectId, ref: 'Category' },
     condition: { type: String, enum: ['new', 'refurbished'], required: true },
     refurb: { type: refurbSchema, default: undefined }, // only for refurbished
+    specs: { type: specsSchema, default: undefined },
     tags: { type: [String], default: [] },
     is5g: { type: Boolean, default: false },
     images: { type: [imageSchema], default: [] },

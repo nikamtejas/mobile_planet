@@ -24,14 +24,15 @@ const inputCls =
   'h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 function QueueRow({ req, onChanged }: { req: BuybackRequestDto; onChanged: () => void }) {
+  const amt = req.revisedQuote?.amount ?? req.quote.finalQuote;
   const [status, setStatus] = useState<BuybackStatus>(req.status);
-  const [revised, setRevised] = useState('');
+  // Pre-fill with the current effective price (rupees) so the admin can adjust it.
+  const [price, setPrice] = useState(() => String(Math.round(amt / 100)));
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [grade, setGrade] = useState<'A' | 'B' | 'C'>('B');
   const [sale, setSale] = useState('');
   const [refurbSlug, setRefurbSlug] = useState<string | null>(null);
-  const amt = req.revisedQuote?.amount ?? req.quote.finalQuote;
 
   const refurbish = async () => {
     setBusy(true);
@@ -52,9 +53,12 @@ function QueueRow({ req, onChanged }: { req: BuybackRequestDto; onChanged: () =>
   const update = async () => {
     setBusy(true);
     try {
+      const paise = price ? Math.round(Number(price) * 100) : null;
+      // Send a revised price if the admin changed it, or if the status needs one.
+      const sendPrice = paise != null && (paise !== amt || status === 'revised');
       await buybackAdminApi.updateStatus(req.id, {
         status,
-        ...(status === 'revised' && revised ? { revisedQuote: Math.round(Number(revised) * 100) } : {}),
+        ...(sendPrice ? { revisedQuote: paise } : {}),
         ...(note ? { note } : {}),
       });
       onChanged();
@@ -71,7 +75,15 @@ function QueueRow({ req, onChanged }: { req: BuybackRequestDto; onChanged: () =>
             {req.device.model} <span className="text-muted-foreground">· {req.device.variant}</span>
           </p>
           <p className="text-sm text-muted-foreground">
-            {req.payout.mode} · {req.fulfilment.mode} · {req.fulfilment.slot} · quote {formatInr(amt)}
+            {req.payout.mode} · {req.fulfilment.mode} · {req.fulfilment.slot} ·{' '}
+            {req.revisedQuote ? (
+              <>
+                revised <span className="font-semibold text-foreground">{formatInr(amt)}</span>{' '}
+                <span className="line-through">{formatInr(req.quote.finalQuote)}</span>
+              </>
+            ) : (
+              <>quote {formatInr(amt)}</>
+            )}
           </p>
         </div>
         <Badge variant="outline">{req.status}</Badge>
@@ -88,15 +100,19 @@ function QueueRow({ req, onChanged }: { req: BuybackRequestDto; onChanged: () =>
             </option>
           ))}
         </select>
-        {status === 'revised' && (
+        <label
+          className="flex items-center gap-1 text-sm"
+          title="Updated price after inspection — replaces the quote shown to the customer"
+        >
+          <span className="text-muted-foreground">₹</span>
           <input
             className={cn(inputCls, 'w-28')}
             inputMode="numeric"
-            placeholder="Revised ₹"
-            value={revised}
-            onChange={(e) => setRevised(e.target.value.replace(/\D/g, ''))}
+            placeholder="Final price"
+            value={price}
+            onChange={(e) => setPrice(e.target.value.replace(/\D/g, ''))}
           />
-        )}
+        </label>
         <input
           className={cn(inputCls, 'w-48')}
           placeholder="Note (optional)"

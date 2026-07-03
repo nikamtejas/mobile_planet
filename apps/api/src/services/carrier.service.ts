@@ -1,0 +1,87 @@
+import crypto from 'node:crypto';
+import type { CarrierCode } from '@mobile-planet/types';
+import { ApiError } from '../utils/errors';
+
+/**
+ * Carrier abstraction for reverse logistics (return pickups).
+ *
+ * The order flow only ever talks to a CarrierAdapter — it never knows which
+ * company runs the pickup. Today that's our own field team ('internal', driven
+ * manually from the ops console); when DHL goes live, implement the same
+ * interface against the MyDHL Express API and flip the default below. Nothing
+ * upstream (routes, order service, UI) changes.
+ */
+
+export interface PickupAddress {
+  name: string;
+  phone: string;
+  line1: string;
+  line2?: string;
+  city: string;
+  state: string;
+  pincode: string;
+}
+
+export interface PickupBooking {
+  /** Our order number — doubles as the carrier's customer reference. */
+  orderNo: string;
+  address: PickupAddress;
+}
+
+export interface ScheduledPickup {
+  carrier: CarrierCode;
+  trackingId: string;
+  /** When the customer should expect the agent. */
+  expectedAt: Date;
+}
+
+export interface CarrierAdapter {
+  readonly code: CarrierCode;
+  schedulePickup(booking: PickupBooking): Promise<ScheduledPickup>;
+}
+
+/** Our field team books next-day-plus-one pickups. */
+const INTERNAL_PICKUP_DAYS = 2;
+
+const internalCarrier: CarrierAdapter = {
+  code: 'internal',
+  async schedulePickup(): Promise<ScheduledPickup> {
+    return {
+      carrier: 'internal',
+      trackingId: `PU-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+      expectedAt: new Date(Date.now() + INTERNAL_PICKUP_DAYS * 24 * 60 * 60 * 1000),
+    };
+  },
+};
+
+/**
+ * DHL Express adapter slot. To go live:
+ *  1. Add DHL_API_KEY / DHL_ACCOUNT_NUMBER to config/env.
+ *  2. Call the MyDHL API `POST /pickups` with the booking address and map the
+ *     response's dispatchConfirmationNumber → trackingId and the confirmed
+ *     readyByTime → expectedAt.
+ *  3. Mirror carrier webhooks/tracking events onto the order via
+ *     updateReturnPickup (order.service) so the customer tracker stays live.
+ */
+const dhlCarrier: CarrierAdapter = {
+  code: 'dhl',
+  async schedulePickup(): Promise<ScheduledPickup> {
+    throw new ApiError(
+      501,
+      'CARRIER_NOT_CONFIGURED',
+      'DHL pickups are not configured yet — bookings run on the internal field team for now',
+    );
+  },
+};
+
+const carriers: Record<CarrierCode, CarrierAdapter> = {
+  internal: internalCarrier,
+  dhl: dhlCarrier,
+};
+
+/** The carrier used for new return pickups. Switch to 'dhl' once configured. */
+export const DEFAULT_PICKUP_CARRIER: CarrierCode = 'internal';
+
+export function getCarrier(code: CarrierCode = DEFAULT_PICKUP_CARRIER): CarrierAdapter {
+  return carriers[code];
+}

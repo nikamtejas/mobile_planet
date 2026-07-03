@@ -59,6 +59,27 @@ export const refurbSchema = z.object({
 });
 export type Refurb = z.infer<typeof refurbSchema>;
 
+/** Real-world phone specifications — the fields shoppers actually compare.
+ *  All optional so partial data still renders; shared by the PDP specs table
+ *  and the compare page (missing values show as "—"). */
+export const productSpecsSchema = z.object({
+  displaySizeInch: z.number().positive().optional(), // e.g. 6.7
+  displayType: z.string().trim().optional(), // e.g. "AMOLED"
+  refreshRateHz: z.number().int().positive().optional(), // e.g. 120
+  resolution: z.string().trim().optional(), // e.g. "1080 × 2400"
+  processor: z.string().trim().optional(), // e.g. "Snapdragon 8 Gen 3"
+  rearCamera: z.string().trim().optional(), // e.g. "50MP + 12MP + 10MP"
+  frontCamera: z.string().trim().optional(), // e.g. "32MP"
+  batteryMah: z.number().int().positive().optional(), // e.g. 5000
+  chargingW: z.number().int().positive().optional(), // e.g. 45
+  os: z.string().trim().optional(), // e.g. "Android 15"
+  weightG: z.number().positive().optional(), // e.g. 196
+  sim: z.string().trim().optional(), // e.g. "Dual nano SIM"
+  expandableStorage: z.boolean().optional(),
+  nfc: z.boolean().optional(),
+});
+export type ProductSpecs = z.infer<typeof productSpecsSchema>;
+
 /* ---- Response DTOs (text already resolved to the requested locale) ---- */
 
 export const brandDtoSchema = z.object({
@@ -118,6 +139,7 @@ export const productDetailDtoSchema = productCardDtoSchema.extend({
   brandRef: brandDtoSchema,
   category: categoryDtoSchema.optional(),
   refurb: refurbSchema.optional(),
+  specs: productSpecsSchema.optional(),
   images: z.array(productImageSchema),
   variants: z.array(variantDtoSchema),
   ramOptions: z.array(z.number().int().positive()),
@@ -197,6 +219,7 @@ const productInputBase = z.object({
   categoryId: z.string().min(1).optional(),
   condition: productConditionSchema,
   refurb: refurbSchema.optional(),
+  specs: productSpecsSchema.optional(),
   tags: z.array(z.string()).default([]),
   is5g: z.boolean().default(false),
   images: z.array(productImageSchema).default([]),
@@ -230,19 +253,49 @@ export const variantInputSchema = variantInputBase.refine((v) => v.price <= v.mr
 export type VariantInput = z.infer<typeof variantInputSchema>;
 export const variantUpdateSchema = variantInputBase.partial();
 
-/** One CSV row = one variant, keyed by product `slug` (rows sharing a slug group into one product). */
+/** Spreadsheet cells: a blank cell means "not provided" (CSV and Excel both
+ *  hand every column to every row, so optional columns arrive as ''). */
+const blankToUndefined = (v: unknown): unknown =>
+  typeof v === 'string' && v.trim() === '' ? undefined : v;
+const blankable = <T extends z.ZodTypeAny>(schema: T) =>
+  z.preprocess(blankToUndefined, schema.optional());
+/** Boolean cell tolerant of Excel's TRUE/FALSE capitalisation and blanks. */
+const cellBoolean = z.preprocess(
+  (v) => (typeof v === 'string' ? (v.trim() === '' ? undefined : v.trim().toLowerCase()) : v),
+  queryBoolean.optional(),
+);
+
+/** One CSV/Excel row = one variant, keyed by product `slug` (rows sharing a
+ *  slug group into one product). Spec columns land in the product's `specs`. */
 export const productImportRowSchema = z
   .object({
     slug: slugSchema,
     title: z.string().trim().min(1),
     description: z.string().trim().min(1),
     brandSlug: z.string().trim().min(1),
-    categorySlug: z.string().trim().optional(),
+    categorySlug: blankable(z.string().trim().min(1)),
     condition: productConditionSchema,
-    refurbGrade: refurbGradeSchema.optional(),
-    warrantyDays: z.coerce.number().int().positive().optional(),
-    is5g: queryBoolean.optional(),
-    tags: z.string().optional(), // comma-separated
+    refurbGrade: blankable(refurbGradeSchema),
+    warrantyDays: blankable(z.coerce.number().int().positive()),
+    checkReport: blankable(z.string().trim().min(1)), // refurb: inspection summary
+    is5g: cellBoolean,
+    tags: blankable(z.string()), // comma-separated
+    // ---- Specifications (see productSpecsSchema) ----
+    displaySizeInch: blankable(z.coerce.number().positive()),
+    displayType: blankable(z.string().trim().min(1)),
+    refreshRateHz: blankable(z.coerce.number().int().positive()),
+    resolution: blankable(z.string().trim().min(1)),
+    processor: blankable(z.string().trim().min(1)),
+    rearCamera: blankable(z.string().trim().min(1)),
+    frontCamera: blankable(z.string().trim().min(1)),
+    batteryMah: blankable(z.coerce.number().int().positive()),
+    chargingW: blankable(z.coerce.number().int().positive()),
+    os: blankable(z.string().trim().min(1)),
+    weightG: blankable(z.coerce.number().positive()),
+    sim: blankable(z.string().trim().min(1)),
+    expandableStorage: cellBoolean,
+    nfc: cellBoolean,
+    // ---- Variant ----
     color: z.string().trim().min(1),
     ramGb: z.coerce.number().int().positive(),
     storageGb: z.coerce.number().int().positive(),
@@ -364,6 +417,20 @@ export const verifyCodeSchema = z.object({
   code: z.string().regex(/^\d{4,8}$/, 'Code must be 4-8 digits'),
 });
 export type VerifyCode = z.infer<typeof verifyCodeSchema>;
+
+/** Staff creation via the setup secret key (admin bootstrap page). */
+export const staffRoleSchema = z.enum(['admin', 'catalog', 'ops']);
+export type StaffRole = z.infer<typeof staffRoleSchema>;
+
+export const staffSignupSchema = z.object({
+  secretKey: z.string().min(1, 'Enter the secret key'),
+  name: nameSchema,
+  email: emailSchema,
+  mobile: indianMobileSchema,
+  password: passwordSchema,
+  role: staffRoleSchema,
+});
+export type StaffSignup = z.infer<typeof staffSignupSchema>;
 
 /** Safe user representation returned to clients (never includes secrets). */
 export const userDtoSchema = z.object({
@@ -534,13 +601,35 @@ export const orderStatusSchema = z.enum([
 ]);
 export type OrderStatus = z.infer<typeof orderStatusSchema>;
 
-export const createOrderSchema = z.object({
-  addressId: z.string().min(1),
-  paymentMethod: paymentMethodSchema,
-  couponCode: z.string().trim().optional(),
-  buybackRequestId: z.string().optional(), // apply a trade-in credit
+/** Store pickup: which store to collect from and the appointment slot. */
+export const orderPickupSchema = z.object({
+  storeId: z.string().min(1),
+  slot: z.string().trim().min(1, 'Pick an appointment slot'),
 });
+export type OrderPickupInput = z.infer<typeof orderPickupSchema>;
+
+export const createOrderSchema = z
+  .object({
+    addressId: z.string().min(1).optional(),
+    paymentMethod: paymentMethodSchema,
+    couponCode: z.string().trim().optional(),
+    buybackRequestId: z.string().optional(), // apply a trade-in credit
+    pickup: orderPickupSchema.optional(), // in-store pickup instead of delivery
+  })
+  .refine((o) => Boolean(o.addressId) || Boolean(o.pickup), {
+    message: 'Provide a delivery address or choose store pickup',
+    path: ['addressId'],
+  });
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
+
+export type OrderFulfilmentMode = 'delivery' | 'pickup';
+
+export interface OrderFulfilmentDto {
+  mode: OrderFulfilmentMode;
+  storeId?: string;
+  storeName?: string;
+  slot?: string;
+}
 
 export interface OrderItemDto {
   sku: string;
@@ -574,6 +663,106 @@ export interface OrderRefundDto {
   refundedAt?: string;
 }
 
+/** How the money goes back: gateway reversal, manual bank/UPI payout (COD),
+ *  or a store-credit coupon (Return & Buy). */
+export type RefundGateway = 'razorpay' | 'manual' | 'store_credit';
+
+/** Refund lifecycle (Amazon-style): initiated → processing → completed, with a
+ *  failed branch. Manual payouts stay 'initiated' until ops confirms the
+ *  transfer; Razorpay refunds are 'processing' until the gateway reports
+ *  processed. */
+export type RefundRecordStatus = 'initiated' | 'processing' | 'completed' | 'failed';
+
+/** One tracked refund. Orders can accumulate several (partial refunds). */
+export interface RefundRecordDto {
+  refundId: string;
+  gateway: RefundGateway;
+  amount: number; // paise
+  status: RefundRecordStatus;
+  reason?: string;
+  initiatedAt: string;
+  /** When the customer should see the money (shown as "expected by"). */
+  expectedBy?: string;
+  completedAt?: string;
+  failReason?: string;
+}
+
+export type ReturnType_ = 'refund' | 'exchange';
+export type ReturnStatus = 'requested' | 'approved' | 'received' | 'rejected';
+/** How the item comes back: courier pickup from the customer, or drop-off at a store. */
+export type ReturnMethod = 'pickup' | 'dropoff';
+
+/* ---- Return pickup: a courier agent collects the item from the customer ---- */
+
+/** Which carrier runs the reverse pickup. 'internal' = our own field team,
+ *  driven manually by ops; 'dhl' = DHL Express via the MyDHL API (adapter slot
+ *  reserved — see apps/api carrier.service). */
+export const carrierCodeSchema = z.enum(['internal', 'dhl']);
+export type CarrierCode = z.infer<typeof carrierCodeSchema>;
+
+/** Pickup milestones, Amazon-style: booked → agent on the job → en route
+ *  (with a live location) → collected, with a failed-attempt branch. */
+export const returnPickupStatusSchema = z.enum([
+  'scheduled',
+  'agent_assigned',
+  'out_for_pickup',
+  'picked_up',
+  'failed',
+]);
+export type ReturnPickupStatus = z.infer<typeof returnPickupStatusSchema>;
+
+export interface ReturnPickupEventDto {
+  status: ReturnPickupStatus;
+  at: string;
+  location?: string;
+  note?: string;
+}
+
+export interface ReturnPickupDto {
+  carrier: CarrierCode;
+  trackingId: string;
+  status: ReturnPickupStatus;
+  agentName?: string;
+  agentPhone?: string;
+  /** Last reported agent location ("near Andheri West"). */
+  lastLocation?: string;
+  /** When the customer should expect the agent. */
+  expectedAt?: string;
+  events: ReturnPickupEventDto[];
+}
+
+/** Ops updates to a scheduled pickup: milestone moves and/or agent details. */
+export const returnPickupUpdateSchema = z.object({
+  status: returnPickupStatusSchema.optional(),
+  agentName: z.string().trim().min(1).max(80).optional(),
+  agentPhone: indianMobileSchema.optional(),
+  location: z.string().trim().min(1).max(120).optional(),
+  expectedAt: z.string().datetime().optional(),
+  note: z.string().trim().max(300).optional(),
+});
+export type ReturnPickupUpdate = z.infer<typeof returnPickupUpdateSchema>;
+
+/** A customer-initiated return: money back, or "Return & Buy" store credit.
+ *  Flow: requested → approved (item travels back via pickup/drop-off) →
+ *  received (inspection passed; refund/credit issued) — or rejected. */
+export interface OrderReturnDto {
+  type: ReturnType_;
+  status: ReturnStatus;
+  reason: string;
+  method: ReturnMethod;
+  /** Drop-off returns: which store and which appointment window. */
+  storeId?: string;
+  storeName?: string;
+  dropSlot?: string;
+  requestedAt: string;
+  receivedAt?: string;
+  resolvedAt?: string;
+  /** Exchange returns: single-use store-credit coupon issued once received. */
+  creditCouponCode?: string;
+  /** Pickup returns: the reverse-pickup shipment, booked on approval. */
+  pickup?: ReturnPickupDto;
+}
+
 export interface OrderDto {
   id: string;
   orderNo: string;
@@ -582,12 +771,16 @@ export interface OrderDto {
   paymentStatus: PaymentStatus;
   items: OrderItemDto[];
   address: AddressDto;
+  fulfilment?: OrderFulfilmentDto;
   totals: OrderTotals;
   timeline: OrderTimelineEntry[];
   invoiceUrl?: string;
   razorpay?: RazorpayHandoff;
   createdAt: string;
   refund?: OrderRefundDto;
+  /** Individual tracked refunds (the aggregate lives in `refund`). */
+  refunds?: RefundRecordDto[];
+  returnRequest?: OrderReturnDto;
   /** Populated only on admin listings. */
   customer?: { id: string; name?: string; mobile?: string };
 }
@@ -851,6 +1044,46 @@ export interface StoreLocationDto {
   hours?: string;
 }
 
+/** Store-pickup finder: a store ranked by pincode proximity, with availability
+ * for the requested SKUs. `unavailableSkus` lists what that store lacks. */
+export interface PickupStoreDto {
+  store: StoreLocationDto;
+  available: boolean;
+  unavailableSkus: string[];
+}
+
+export interface PickupOptionsDto {
+  pincode: string;
+  stores: PickupStoreDto[];
+  /** Appointment windows over the next few days, e.g. "Fri, 4 Jul · 11:00 AM – 1:00 PM". */
+  slots: string[];
+}
+
+/** Return drop-off: every store plus the appointment windows (no stock check —
+ *  any store accepts returns). */
+export interface DropoffOptionsDto {
+  stores: StoreLocationDto[];
+  slots: string[];
+}
+
+/** Admin: per-store pickup inventory row. */
+export interface StoreStockDto {
+  sku: string;
+  stock: number;
+}
+
+/** Admin: one SKU's shelf stock across every store (catalog's store-availability editor). */
+export interface SkuStoreStockDto {
+  store: StoreLocationDto;
+  stock: number;
+}
+
+export const storeStockSetSchema = z.object({
+  sku: z.string().trim().min(1),
+  stock: z.number().int().min(0),
+});
+export type StoreStockSet = z.infer<typeof storeStockSetSchema>;
+
 /* ------------------------------------------------------------------ */
 /* Newsletter                                                         */
 /* ------------------------------------------------------------------ */
@@ -969,6 +1202,71 @@ export const refundInputSchema = z.object({
 });
 export type RefundInput = z.infer<typeof refundInputSchema>;
 
+/* ---- Returns ---- */
+export const returnRequestInputSchema = z
+  .object({
+    type: z.enum(['refund', 'exchange']),
+    reason: z.string().trim().min(5, 'Please describe the problem').max(500),
+    method: z.enum(['pickup', 'dropoff']).default('pickup'),
+    /** Drop-off returns: the chosen store and appointment slot. */
+    storeId: z.string().min(1).optional(),
+    slot: z.string().trim().min(1).optional(),
+  })
+  .refine((r) => r.method !== 'dropoff' || (r.storeId && r.slot), {
+    message: 'Choose a store and a drop-off slot',
+    path: ['storeId'],
+  });
+export type ReturnRequestInput = z.infer<typeof returnRequestInputSchema>;
+
+export const returnDecisionSchema = z.object({
+  action: z.enum(['approve', 'reject']),
+  note: z.string().trim().max(500).optional(),
+});
+export type ReturnDecision = z.infer<typeof returnDecisionSchema>;
+
+/* ---- Refund queue (admin/ops) ---- */
+
+/** Where a refund case sits: pending return decisions, items travelling back,
+ *  money in flight, and terminal states. */
+export const refundStageSchema = z.enum([
+  'requested',
+  'awaiting_item',
+  'processing',
+  'completed',
+  'failed',
+]);
+export type RefundStage = z.infer<typeof refundStageSchema>;
+
+export const adminRefundQuerySchema = paginationQuerySchema.extend({
+  stage: refundStageSchema.optional(),
+  q: z.string().trim().optional(),
+});
+export type AdminRefundQuery = z.infer<typeof adminRefundQuerySchema>;
+
+export interface RefundQueueSummaryDto {
+  pendingReturns: number;
+  awaitingItem: number;
+  inProgress: { count: number; amount: number };
+  completed: { count: number; amount: number };
+}
+
+export interface AdminRefundListDto {
+  data: OrderDto[];
+  meta: PaginationMeta;
+  summary: RefundQueueSummaryDto;
+}
+
+/* ---- Store policy settings ---- */
+export interface StoreSettingsDto {
+  /** Days after delivery during which a return can be requested. */
+  returnWindowDays: number;
+}
+
+export const storeSettingsInputSchema = z.object({
+  returnWindowDays: z.number().int().min(1).max(60).optional(),
+});
+export type StoreSettingsInput = z.infer<typeof storeSettingsInputSchema>;
+
 /* ---- Users / roles (admin) ---- */
 export interface AdminUserDto {
   id: string;
@@ -998,3 +1296,42 @@ export interface DashboardDto {
   lowStock: { sku: string; title: string; stock: number }[];
   totals: { orders: number; revenue: number; pendingReviews: number };
 }
+
+/* ------------------------------------------------------------------ */
+/* Support chat                                                       */
+/* ------------------------------------------------------------------ */
+
+export const supportMessageSchema = z.object({
+  body: z.string().trim().min(1, 'Type a message').max(2000),
+});
+export type SupportMessageInput = z.infer<typeof supportMessageSchema>;
+
+export type SupportSender = 'user' | 'staff';
+
+export interface SupportMessageDto {
+  id: string;
+  sender: SupportSender;
+  body: string;
+  createdAt: string;
+}
+
+export interface SupportThreadDto {
+  id: string;
+  status: 'open' | 'closed';
+  messages: SupportMessageDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Admin listing row: a thread + the customer + a preview of the last message. */
+export interface SupportThreadSummaryDto {
+  id: string;
+  status: 'open' | 'closed';
+  customer: { id: string; name?: string; mobile?: string; email?: string };
+  lastMessage?: { sender: SupportSender; body: string; createdAt: string };
+  messageCount: number;
+  updatedAt: string;
+}
+
+export const supportStatusUpdateSchema = z.object({ status: z.enum(['open', 'closed']) });
+export type SupportStatusUpdate = z.infer<typeof supportStatusUpdateSchema>;

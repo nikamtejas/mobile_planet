@@ -17,6 +17,7 @@ import {
 } from '@mobile-planet/types';
 import { useAuth } from '@/providers/auth';
 import { addressApi, brandApi, buybackApi } from '@/lib/client-api';
+import { track } from '@/lib/analytics';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -69,6 +70,7 @@ export function BuybackWizard() {
     try {
       const r = await buybackApi.quote(sku, answers);
       setQuote(r.data);
+      track('buyback_quote', { sku, value: r.data.finalQuote });
       setStep('quote');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not compute quote');
@@ -263,9 +265,13 @@ export function BuybackWizard() {
               {quote.brand} {quote.model} · {quote.variant}
             </p>
             <p className="mt-1 text-3xl font-extrabold text-primary tabular-nums">
-              {formatInr(quote.finalQuote)}
+              Up to {formatInr(quote.finalQuote)}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
+              This is an estimate. The final price is confirmed after inspection and may change if any
+              issue is found.
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
               Quote valid till {new Date(quote.expiresAt).toLocaleString('en-IN')}
             </p>
             <div className="mt-4 space-y-1 text-sm">

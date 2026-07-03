@@ -1,12 +1,18 @@
 import fs from 'node:fs';
 import { Router } from 'express';
-import { createOrderSchema } from '@mobile-planet/types';
-import type { CreateOrderInput } from '@mobile-planet/types';
+import { createOrderSchema, returnRequestInputSchema } from '@mobile-planet/types';
+import type { CreateOrderInput, ReturnRequestInput } from '@mobile-planet/types';
 import { requireAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { ApiError } from '../utils/errors';
 import type { AccessTokenPayload } from '../services/token.service';
-import { createOrder, getOrder, listOrders, toOrderDto } from '../services/order.service';
+import {
+  createOrder,
+  getOrder,
+  listOrders,
+  requestReturn,
+  toOrderDto,
+} from '../services/order.service';
 
 export const orderRouter = Router();
 orderRouter.use(requireAuth);
@@ -38,6 +44,16 @@ orderRouter.get('/:id', async (req, res, next) => {
   try {
     const order = await getOrder(uid(res), req.params.id as string);
     res.json({ data: toOrderDto(order) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Request a return (refund or Return & Buy store credit) on a delivered order.
+orderRouter.post('/:id/return', validateBody(returnRequestInputSchema), async (req, res, next) => {
+  try {
+    const body = res.locals.validatedBody as ReturnRequestInput;
+    res.status(201).json({ data: await requestReturn(uid(res), req.params.id as string, body) });
   } catch (err) {
     next(err);
   }

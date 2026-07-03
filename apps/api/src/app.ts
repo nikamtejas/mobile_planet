@@ -21,6 +21,8 @@ import { cmsAdminRouter } from './routes/cms-admin.route';
 import { dashboardRouter } from './routes/dashboard.route';
 import { auditRouter } from './routes/audit.route';
 import { usersAdminRouter } from './routes/users-admin.route';
+import { supportAdminRouter } from './routes/support-admin.route';
+import { supportRouter } from './routes/support.route';
 import { cmsRouter } from './routes/cms.route';
 import { storeRouter } from './routes/store.route';
 import { newsletterRouter } from './routes/newsletter.route';
@@ -29,6 +31,7 @@ import { addressRouter } from './routes/address.route';
 import { serviceabilityRouter } from './routes/serviceability.route';
 import { orderRouter } from './routes/order.route';
 import { paymentRouter } from './routes/payment.route';
+import { settingsRouter } from './routes/settings.route';
 import { errorHandler, notFound } from './middleware/error';
 
 /** Build the Express app (no listen) so it can be imported in tests too. */
@@ -69,9 +72,22 @@ export function createApp() {
       legacyHeaders: false,
     }),
   );
+  // Auth endpoints get a much stricter limit (OTP/password brute-force protection).
+  const authLimiter = rateLimit({
+    windowMs: 10 * 60_000, // 10 minutes
+    max: env.NODE_ENV === 'test' ? 10_000 : 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  // Public catalog reads are safe to cache briefly at the CDN/browser edge.
+  const cachePublic: express.RequestHandler = (req, res, next) => {
+    if (req.method === 'GET') res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
+    next();
+  };
 
   app.use('/health', healthRouter);
-  app.use('/api/auth', authRouter);
+  app.use('/api/auth', authLimiter, authRouter);
   app.use('/api/admin/catalog', catalogAdminRouter);
   app.use('/api/admin/buyback', buybackAdminRouter);
   app.use('/api/admin/reviews', reviewsAdminRouter);
@@ -82,20 +98,23 @@ export function createApp() {
   app.use('/api/admin/dashboard', dashboardRouter);
   app.use('/api/admin/audit', auditRouter);
   app.use('/api/admin/users', usersAdminRouter);
+  app.use('/api/admin/support', supportAdminRouter);
   app.use('/api/admin', adminRouter);
-  app.use('/api/products', productsRouter);
-  app.use('/api/search', searchRouter);
-  app.use('/api/brands', brandsRouter);
-  app.use('/api/categories', categoriesRouter);
+  app.use('/api/products', cachePublic, productsRouter);
+  app.use('/api/search', cachePublic, searchRouter);
+  app.use('/api/brands', cachePublic, brandsRouter);
+  app.use('/api/categories', cachePublic, categoriesRouter);
   app.use('/api/cart', cartRouter);
   app.use('/api/addresses', addressRouter);
   app.use('/api/serviceability', serviceabilityRouter);
   app.use('/api/orders', orderRouter);
   app.use('/api/payments', paymentRouter);
   app.use('/api/buyback', buybackRouter);
+  app.use('/api/support', supportRouter);
   app.use('/api/stores', storeRouter);
-  app.use('/api/cms', cmsRouter);
+  app.use('/api/cms', cachePublic, cmsRouter);
   app.use('/api/newsletter', newsletterRouter);
+  app.use('/api/settings', settingsRouter);
 
   app.use(notFound);
   app.use(errorHandler);

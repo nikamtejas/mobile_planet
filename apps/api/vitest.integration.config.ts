@@ -14,6 +14,7 @@ export default defineConfig({
       MONGODB_URI: 'mongodb://127.0.0.1:27017/placeholder',
       JWT_ACCESS_SECRET: 'test_access_secret_0123456789abcdef',
       JWT_REFRESH_SECRET: 'test_refresh_secret_0123456789abcdef',
+      ADMIN_SETUP_KEY: 'test_setup_key_123456',
     },
   },
 });

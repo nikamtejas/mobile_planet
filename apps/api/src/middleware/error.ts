@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import jwt from 'jsonwebtoken';
 import { ApiError } from '../utils/errors';
 import { env } from '../config/env';
+import { captureError } from '../services/sentry';
 
 /** 404 for unmatched routes. */
 export const notFound: RequestHandler = (_req, res) => {
@@ -36,6 +37,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, _next) => {
     return;
   }
 
+  // Unexpected 5xx → report to Sentry (no-op unless SENTRY_DSN is set).
+  captureError(err);
   if (env.NODE_ENV !== 'test') {
     console.error(err);
   }

@@ -8,15 +8,25 @@ export function ProductThumb({
   imageUrl,
   className,
   sizes = '(max-width: 768px) 50vw, 25vw',
+  priority = false,
 }: {
   title: string;
   imageUrl?: string | undefined;
   className?: string;
   sizes?: string;
+  /** Set on the LCP image (e.g. the PDP gallery hero) so it gets preloaded. */
+  priority?: boolean;
 }) {
   if (imageUrl) {
     return (
-      <Image src={imageUrl} alt={title} fill sizes={sizes} className={cn('object-contain', className)} />
+      <Image
+        src={imageUrl}
+        alt={title}
+        fill
+        sizes={sizes}
+        priority={priority}
+        className={cn('object-contain', className)}
+      />
     );
   }
   return (

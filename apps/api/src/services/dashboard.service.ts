@@ -7,9 +7,32 @@ import { ReviewModel } from '../models/review.model';
 
 const LOW_STOCK_THRESHOLD = 5;
 const SALES_WINDOW_DAYS = 14;
+const TZ = 'Asia/Kolkata';
+
+/**
+ * Orders that count as revenue: settled online payments plus COD orders that
+ * are moving through fulfilment (COD stays paymentStatus=pending until cash is
+ * collected, so filtering on 'paid' alone hides the entire COD business).
+ * Cancelled and refunded orders never match either branch.
+ */
+const REVENUE_MATCH = {
+  $or: [
+    { paymentStatus: 'paid' },
+    {
+      paymentMethod: 'cod',
+      paymentStatus: 'pending',
+      status: { $in: ['confirmed', 'packed', 'shipped', 'delivered'] },
+    },
+  ],
+};
+
+/** Order revenue net of partial refunds (fully refunded orders never match). */
+const NET_REVENUE = { $subtract: ['$totals.total', { $ifNull: ['$refundAmount', 0] }] };
+
+const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }); // YYYY-MM-DD
 
 function dayKey(d: Date): string {
-  return d.toISOString().slice(0, 10);
+  return dayFormat.format(d);
 }
 
 /** Aggregate the numbers the admin dashboard needs in a handful of queries. */
@@ -18,21 +41,21 @@ export async function getDashboard(): Promise<DashboardDto> {
 
   const [salesRows, topRows, buybackRows, lowVariants, totalsRow, pendingReviews] =
     await Promise.all([
-      // Sales over time: paid orders in the window, grouped by day.
+      // Sales over time: revenue orders in the window, grouped by day (IST).
       OrderModel.aggregate<{ _id: string; orders: number; revenue: number }>([
-        { $match: { paymentStatus: 'paid', createdAt: { $gte: since } } },
+        { $match: { ...REVENUE_MATCH, createdAt: { $gte: since } } },
         {
           $group: {
-            _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+            _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: TZ } },
             orders: { $sum: 1 },
-            revenue: { $sum: '$totals.total' },
+            revenue: { $sum: NET_REVENUE },
           },
         },
         { $sort: { _id: 1 } },
       ]),
-      // Top products by units sold, from paid orders.
+      // Top products by units sold, from revenue orders.
       OrderModel.aggregate<{ _id: string; title: string; qty: number; revenue: number }>([
-        { $match: { paymentStatus: 'paid' } },
+        { $match: REVENUE_MATCH },
         { $unwind: '$items' },
         {
           $group: {
@@ -61,8 +84,8 @@ export async function getDashboard(): Promise<DashboardDto> {
         .limit(20)
         .lean(),
       OrderModel.aggregate<{ _id: null; orders: number; revenue: number }>([
-        { $match: { paymentStatus: 'paid' } },
-        { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$totals.total' } } },
+        { $match: REVENUE_MATCH },
+        { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: NET_REVENUE } } },
       ]),
       ReviewModel.countDocuments({ status: 'pending' }),
     ]);

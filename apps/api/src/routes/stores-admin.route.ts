@@ -1,12 +1,42 @@
 import { Router } from 'express';
-import { storeInputSchema, storeUpdateSchema } from '@mobile-planet/types';
-import type { StoreInput } from '@mobile-planet/types';
+import { storeInputSchema, storeStockSetSchema, storeUpdateSchema } from '@mobile-planet/types';
+import type { StoreInput, StoreStockSet } from '@mobile-planet/types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
+import { ApiError } from '../utils/errors';
 import * as stores from '../services/store.service';
 
 export const storesAdminRouter = Router();
 storesAdminRouter.use(requireAuth, requireRole('admin', 'catalog'));
+
+/* ---- Per-store pickup stock ---- */
+
+// One SKU across every store (catalog's store-availability editor).
+storesAdminRouter.get('/stock', async (req, res, next) => {
+  try {
+    const sku = typeof req.query.sku === 'string' ? req.query.sku.trim() : '';
+    if (!sku) throw new ApiError(422, 'SKU_REQUIRED', 'Provide a sku to look up');
+    res.json({ data: await stores.listSkuStoreStock(sku) });
+  } catch (err) {
+    next(err);
+  }
+});
+storesAdminRouter.get('/:id/stock', async (req, res, next) => {
+  try {
+    res.json({ data: await stores.listStoreStock(req.params.id as string) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+storesAdminRouter.put('/:id/stock', validateBody(storeStockSetSchema), async (req, res, next) => {
+  try {
+    const { sku, stock } = res.locals.validatedBody as StoreStockSet;
+    res.json({ data: await stores.setStoreStock(req.params.id as string, sku, stock) });
+  } catch (err) {
+    next(err);
+  }
+});
 
 storesAdminRouter.get('/', async (req, res, next) => {
   try {

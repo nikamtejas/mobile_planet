@@ -2,7 +2,15 @@
 
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { AuthTokens, UserDto } from '@mobile-planet/types';
-import { authApi, cartApi, clearTokens, getToken, setTokens } from '@/lib/client-api';
+import {
+  authApi,
+  cartApi,
+  clearTokens,
+  getRefreshToken,
+  getToken,
+  setTokens,
+  SESSION_EXPIRED_EVENT,
+} from '@/lib/client-api';
 
 interface RegisterInput {
   name: string;
@@ -39,11 +47,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           const { user: me } = await authApi.me();
           setUser(me);
         } catch {
-          clearTokens();
+          // The access token (3d) has likely expired. Rotate with the refresh
+          // token (30d) before giving up, so a reload doesn't silently log the
+          // user out — otherwise staff lose the admin console mid-session.
+          const rt = getRefreshToken();
+          if (rt) {
+            try {
+              const tokens = await authApi.refresh(rt);
+              setTokens(tokens.accessToken, tokens.refreshToken);
+              setUser(tokens.user);
+            } catch {
+              clearTokens();
+            }
+          } else {
+            clearTokens();
+          }
         }
       }
       setHydrated(true);
     })();
+  }, []);
+
+  // The API client clears tokens when the refresh token is dead; mirror that
+  // here so the header/profile drop the stale user instead of pretending the
+  // session is still alive.
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
   }, []);
 
   // Persist tokens, fold the guest cart into the user cart, and set the session.

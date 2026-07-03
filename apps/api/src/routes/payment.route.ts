@@ -1,6 +1,8 @@
 import { Router } from 'express';
-import { verifyWebhookSignature } from '../services/razorpay.service';
-import { markOrderPaidByRazorpayOrderId } from '../services/order.service';
+import { requireAuth } from '../middleware/auth';
+import { ApiError } from '../utils/errors';
+import { verifyPaymentSignature, verifyWebhookSignature } from '../services/razorpay.service';
+import { markOrderPaidByRazorpayOrderId, toOrderDto } from '../services/order.service';
 
 export const paymentRouter = Router();
 
@@ -46,6 +48,36 @@ paymentRouter.post('/razorpay/webhook', async (req, res, next) => {
     }
 
     res.json({ received: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/payments/razorpay/verify
+ * Browser success-handler confirmation: Razorpay hands the checkout an
+ * HMAC(order_id|payment_id, KEY_SECRET) after a successful payment; verifying
+ * it here has the same trust root as the webhook. This settles the order
+ * immediately (and is the only path that works in local dev, where Razorpay
+ * cannot reach the webhook). The webhook stays on as the authoritative
+ * backstop — fulfilment is idempotent.
+ */
+paymentRouter.post('/razorpay/verify', requireAuth, async (req, res, next) => {
+  try {
+    const { razorpayOrderId, razorpayPaymentId, signature } = (req.body ?? {}) as {
+      razorpayOrderId?: string;
+      razorpayPaymentId?: string;
+      signature?: string;
+    };
+    if (!razorpayOrderId || !razorpayPaymentId || !signature) {
+      throw new ApiError(400, 'MISSING_FIELDS', 'razorpayOrderId, razorpayPaymentId and signature are required');
+    }
+    if (!verifyPaymentSignature(razorpayOrderId, razorpayPaymentId, signature)) {
+      throw new ApiError(400, 'INVALID_SIGNATURE', 'Payment signature verification failed');
+    }
+    const order = await markOrderPaidByRazorpayOrderId(razorpayOrderId, razorpayPaymentId, signature);
+    if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'No order matches this payment');
+    res.json({ data: toOrderDto(order) });
   } catch (err) {
     next(err);
   }

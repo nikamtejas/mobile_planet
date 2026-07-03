@@ -22,9 +22,11 @@ productsRouter.get('/', validateQuery(productListQuerySchema), async (_req, res,
 
 /* ------- Reviews (nested under a product) ------- */
 
-// Public: approved reviews.
+// Public: approved reviews. Overrides the router-level public cache header —
+// this list must change the moment a review is moderated.
 productsRouter.get('/:slug/reviews', async (req, res, next) => {
   try {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ data: await reviews.listApproved(req.params.slug) });
   } catch (err) {
     next(err);

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { useCart } from '@/providers/cart';
-import { addressApi, buybackApi, orderApi, pickupApi } from '@/lib/client-api';
+import { addressApi, buybackApi, orderApi, paymentApi, pickupApi } from '@/lib/client-api';
 import { track } from '@/lib/analytics';
 import { OrderSummary } from './order-summary';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -31,6 +31,13 @@ interface RazorpayOptions {
   theme?: { color?: string };
   modal?: { ondismiss?: () => void };
   prefill?: { contact?: string };
+  config?: {
+    display: {
+      blocks: Record<string, { name: string; instruments: { method: string }[] }>;
+      sequence: string[];
+      preferences: { show_default_blocks: boolean };
+    };
+  };
 }
 declare global {
   interface Window {
@@ -193,7 +200,40 @@ export function CheckoutView() {
         name: 'Mobile Planet',
         description: `Order ${order.orderNo}`,
         theme: { color: '#15803d' },
-        handler: () => router.push(`/order/${order.id}`),
+        // Pin UPI to the top of the modal (India-first), keeping the default
+        // method blocks below. Razorpay silently hides the block if UPI is not
+        // enabled on the merchant account (Dashboard → Payment Methods).
+        config: {
+          display: {
+            blocks: { upi: { name: 'Pay via UPI', instruments: [{ method: 'upi' }] } },
+            sequence: ['block.upi'],
+            preferences: { show_default_blocks: true },
+          },
+        },
+        // Success: confirm server-side via the signature Razorpay hands back,
+        // so the order flips to paid immediately (the webhook is the backstop).
+        handler: (r) => {
+          void (async () => {
+            const p = r as {
+              razorpay_order_id?: string;
+              razorpay_payment_id?: string;
+              razorpay_signature?: string;
+            };
+            try {
+              if (p.razorpay_order_id && p.razorpay_payment_id && p.razorpay_signature) {
+                await paymentApi.verifyRazorpay({
+                  razorpayOrderId: p.razorpay_order_id,
+                  razorpayPaymentId: p.razorpay_payment_id,
+                  signature: p.razorpay_signature,
+                });
+              }
+            } catch {
+              // Verification failed client-side — the webhook will settle it.
+            }
+            await refresh();
+            router.push(`/order/${order.id}`);
+          })();
+        },
         modal: { ondismiss: () => router.push(`/order/${order.id}`) },
         ...(user?.mobile ? { prefill: { contact: user.mobile } } : {}),
       });

@@ -37,7 +37,8 @@ export function ReviewsSection({
   ratingCount: number;
 }) {
   const { isAuthed, hydrated } = useAuth();
-  const [reviews] = useState<ReviewDto[]>(initialReviews);
+  const [reviews, setReviews] = useState<ReviewDto[]>(initialReviews);
+  const [liveLoaded, setLiveLoaded] = useState(false);
   const [canReview, setCanReview] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
@@ -46,6 +47,19 @@ export function ReviewsSection({
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // The server-rendered list rides the ISR cache and can be minutes stale —
+  // a review the admin just approved wouldn't show. Fetch the live list once
+  // on mount so the section always reflects the current moderation state.
+  useEffect(() => {
+    void reviewApi
+      .list(slug)
+      .then((r) => {
+        setReviews(r.data);
+        setLiveLoaded(true);
+      })
+      .catch(() => undefined);
+  }, [slug]);
 
   useEffect(() => {
     if (hydrated && isAuthed) {
@@ -74,13 +88,23 @@ export function ReviewsSection({
     }
   };
 
+  // Prefer the live list for the header too — the product's denormalized
+  // ratingAvg/ratingCount ride the same stale cache as the page.
+  const avg =
+    liveLoaded && reviews.length > 0
+      ? reviews.reduce((s, r) => s + r.rating, 0) / reviews.length
+      : liveLoaded
+        ? 0
+        : ratingAvg;
+  const count = liveLoaded ? reviews.length : ratingCount;
+
   return (
     <div className="rounded-xl border border-border bg-card p-6">
       <h2 className="text-lg font-bold">Ratings &amp; reviews</h2>
       <div className="mt-2 flex items-center gap-3">
-        <Stars value={Math.round(ratingAvg)} />
+        <Stars value={Math.round(avg)} />
         <span className="text-sm text-muted-foreground">
-          {ratingCount > 0 ? `${ratingAvg.toFixed(1)} out of 5 · ${ratingCount} ratings` : 'No ratings yet'}
+          {count > 0 ? `${avg.toFixed(1)} out of 5 · ${count} ratings` : 'No ratings yet'}
         </span>
       </div>
 

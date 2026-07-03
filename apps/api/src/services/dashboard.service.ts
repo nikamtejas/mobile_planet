@@ -26,6 +26,9 @@ const REVENUE_MATCH = {
   ],
 };
 
+/** Order revenue net of partial refunds (fully refunded orders never match). */
+const NET_REVENUE = { $subtract: ['$totals.total', { $ifNull: ['$refundAmount', 0] }] };
+
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: TZ }); // YYYY-MM-DD
 
 function dayKey(d: Date): string {
@@ -45,7 +48,7 @@ export async function getDashboard(): Promise<DashboardDto> {
           $group: {
             _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt', timezone: TZ } },
             orders: { $sum: 1 },
-            revenue: { $sum: '$totals.total' },
+            revenue: { $sum: NET_REVENUE },
           },
         },
         { $sort: { _id: 1 } },
@@ -82,7 +85,7 @@ export async function getDashboard(): Promise<DashboardDto> {
         .lean(),
       OrderModel.aggregate<{ _id: null; orders: number; revenue: number }>([
         { $match: REVENUE_MATCH },
-        { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: '$totals.total' } } },
+        { $group: { _id: null, orders: { $sum: 1 }, revenue: { $sum: NET_REVENUE } } },
       ]),
       ReviewModel.countDocuments({ status: 'pending' }),
     ]);

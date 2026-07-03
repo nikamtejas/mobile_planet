@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import Razorpay from 'razorpay';
 import { env } from '../config/env';
+import { ApiError } from '../utils/errors';
 
 export interface RazorpayOrder {
   id: string;
@@ -81,15 +82,26 @@ export async function refundPayment(
       offline: true,
     };
   }
-  const refund = await rp.payments.refund(paymentId, {
-    ...(amountPaise ? { amount: amountPaise } : {}),
-  });
-  return {
-    id: refund.id,
-    amount: Number(refund.amount ?? amountPaise ?? 0),
-    status: refund.status ?? 'processed',
-    offline: false,
-  };
+  try {
+    const refund = await rp.payments.refund(paymentId, {
+      ...(amountPaise ? { amount: amountPaise } : {}),
+    });
+    return {
+      id: refund.id,
+      amount: Number(refund.amount ?? amountPaise ?? 0),
+      status: refund.status ?? 'processed',
+      offline: false,
+    };
+  } catch (e) {
+    // The Razorpay SDK rejects with a plain object, not an Error — surface the
+    // gateway's description instead of a generic 500.
+    const desc = (e as { error?: { description?: string } } | null)?.error?.description;
+    throw new ApiError(
+      502,
+      'RAZORPAY_REFUND_FAILED',
+      desc ? `Razorpay refund failed: ${desc}` : 'Razorpay refund failed. Please try again.',
+    );
+  }
 }
 
 /** Verify webhook authenticity: HMAC_SHA256(rawBody, WEBHOOK_SECRET) === X-Razorpay-Signature. */

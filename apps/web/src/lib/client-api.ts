@@ -232,6 +232,12 @@ export const orderApi = {
   list: () => req<{ data: OrderDto[] }>('/api/orders'),
 };
 
+export const paymentApi = {
+  /** Confirm a Razorpay checkout success server-side (signature-verified). */
+  verifyRazorpay: (body: { razorpayOrderId: string; razorpayPaymentId: string; signature: string }) =>
+    req<{ data: OrderDto }>('/api/payments/razorpay/verify', { method: 'POST', body }),
+};
+
 export const serviceabilityApi = (pincode: string) =>
   req<{ data: ServiceabilityDto }>(`/api/serviceability/${pincode}`);
 

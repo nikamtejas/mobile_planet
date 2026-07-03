@@ -108,7 +108,25 @@ export function OrderView({ orderId }: { orderId: string }) {
           Payment: {order.paymentMethod.toUpperCase()} · {order.paymentStatus}
         </Badge>
         <Badge variant="outline">Status: {order.status}</Badge>
+        {order.refund && (
+          <Badge variant="accent">
+            {order.refund.status === 'full' ? 'Refunded' : 'Partially refunded'} ·{' '}
+            {formatInr(order.refund.amount)}
+          </Badge>
+        )}
       </div>
+
+      {order.refund && (
+        <p className="mt-4 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">
+          {order.refund.status === 'full'
+            ? `Your payment of ${formatInr(order.refund.amount)} has been refunded`
+            : `${formatInr(order.refund.amount)} of this order has been refunded`}
+          {order.refund.reason ? ` — ${order.refund.reason}` : ''}.{' '}
+          {order.paymentMethod === 'razorpay'
+            ? 'Refunds reach your account in 5–7 working days.'
+            : 'Our team will contact you about the payout.'}
+        </p>
+      )}
 
       {awaiting && (
         <p className="mt-4 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground">

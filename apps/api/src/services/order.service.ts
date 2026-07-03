@@ -426,11 +426,12 @@ export async function adminMarkPaid(id: string): Promise<OrderDto> {
 /** Refund an order: Razorpay refund API for online, manual credit for COD. */
 export async function refundOrder(id: string, input: RefundInput): Promise<OrderDto> {
   const order = await adminFindOrder(id);
-  if (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'paid') {
-    throw new ApiError(409, 'NOT_REFUNDABLE', 'Only paid orders can be refunded');
-  }
   if (order.refundStatus === 'full') {
     throw new ApiError(409, 'ALREADY_REFUNDED', 'This order is already fully refunded');
+  }
+  // COD included: money that was never collected cannot be refunded.
+  if (order.paymentStatus !== 'paid') {
+    throw new ApiError(409, 'NOT_REFUNDABLE', 'Only paid orders can be refunded');
   }
 
   const alreadyRefunded = order.refundAmount ?? 0;

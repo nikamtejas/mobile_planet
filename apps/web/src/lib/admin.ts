@@ -22,6 +22,7 @@ export const ADMIN_NAV: AdminNavItem[] = [
   { href: '/admin', label: 'Dashboard', cap: 'dashboard' },
   { href: '/admin/catalog', label: 'Catalog', cap: 'catalog' },
   { href: '/admin/orders', label: 'Orders', cap: 'ops' },
+  { href: '/admin/refunds', label: 'Refunds', cap: 'ops' },
   { href: '/admin/buyback', label: 'Buyback', cap: 'ops' },
   { href: '/admin/support', label: 'Support', cap: 'ops' },
   { href: '/admin/reviews', label: 'Reviews', cap: 'catalog' },

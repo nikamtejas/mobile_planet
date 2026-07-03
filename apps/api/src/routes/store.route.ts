@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { ApiError } from '../utils/errors';
-import { findPickupStores, listStores } from '../services/store.service';
+import { findPickupStores, listStores, pickupSlots } from '../services/store.service';
 
 export const storeRouter = Router();
 
@@ -9,6 +9,16 @@ storeRouter.get('/', async (req, res, next) => {
   try {
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
     res.json({ data: await listStores(q) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** GET /api/stores/dropoff-options — stores + appointment slots for dropping
+ * off a return. Any store accepts returns, so no stock check is involved. */
+storeRouter.get('/dropoff-options', async (_req, res, next) => {
+  try {
+    res.json({ data: { stores: await listStores(), slots: pickupSlots() } });
   } catch (err) {
     next(err);
   }

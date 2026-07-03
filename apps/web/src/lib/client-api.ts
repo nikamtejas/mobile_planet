@@ -1,6 +1,7 @@
 import type {
   AddressDto,
   AddressInput,
+  AdminRefundListDto,
   AdminUserDto,
   AuditLogDto,
   AuthTokens,
@@ -26,6 +27,7 @@ import type {
   CouponInput,
   CreateOrderInput,
   DashboardDto,
+  DropoffOptionsDto,
   ImportReport,
   OrderDto,
   Paginated,
@@ -35,12 +37,18 @@ import type {
   ProductInput,
   Role,
   ReviewDto,
+  ReturnDecision,
+  ReturnPickupUpdate,
+  ReturnRequestInput,
+  SkuStoreStockDto,
   ReviewEligibilityDto,
   ReviewInput,
   ServiceabilityDto,
   StaffSignup,
   StoreInput,
   StoreLocationDto,
+  StoreSettingsDto,
+  StoreSettingsInput,
   StoreStockDto,
   SupportThreadDto,
   SupportThreadSummaryDto,
@@ -230,6 +238,8 @@ export const orderApi = {
   create: (body: CreateOrderInput) => req<{ data: OrderDto }>('/api/orders', { method: 'POST', body }),
   get: (id: string) => req<{ data: OrderDto }>(`/api/orders/${id}`),
   list: () => req<{ data: OrderDto[] }>('/api/orders'),
+  requestReturn: (id: string, body: ReturnRequestInput) =>
+    req<{ data: OrderDto }>(`/api/orders/${id}/return`, { method: 'POST', body }),
 };
 
 export const paymentApi = {
@@ -243,6 +253,12 @@ export const serviceabilityApi = (pincode: string) =>
 
 export const brandApi = {
   list: () => req<{ data: BrandDto[] }>('/api/brands'),
+};
+
+/** Public product detail (used by compare to pull full specifications). */
+export const productApi = {
+  get: (slug: string) =>
+    req<{ data: ProductDetailDto }>(`/api/products/${encodeURIComponent(slug)}`),
 };
 
 export const buybackApi = {
@@ -315,8 +331,16 @@ export const pickupApi = (pincode: string, skus: string[]) =>
     `/api/stores/pickup?pincode=${encodeURIComponent(pincode)}&skus=${encodeURIComponent(skus.join(','))}`,
   );
 
+/** Return drop-off: all stores + appointment slots (any store accepts returns). */
+export const dropoffApi = () => req<{ data: DropoffOptionsDto }>('/api/stores/dropoff-options');
+
 export const newsletterApi = (email: string) =>
   req<{ ok: boolean }>('/api/newsletter/subscribe', { method: 'POST', body: { email } });
+
+/** Public store policy (return window etc.). */
+export const settingsApi = {
+  get: () => req<{ data: StoreSettingsDto }>('/api/settings'),
+};
 
 /* ------------------------------------------------------------------ */
 /* Admin console                                                      */
@@ -403,6 +427,27 @@ export const ordersAdminApi = {
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/mark-paid`, { method: 'POST' }),
   refund: (id: string, body: { amount?: number; reason?: string }) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/refund`, { method: 'POST', body }),
+  decideReturn: (id: string, body: ReturnDecision) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/return`, { method: 'POST', body }),
+  /** Returned item arrived + passed inspection → releases the refund/credit. */
+  markReturnReceived: (id: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/return/received`, { method: 'POST' }),
+  /** Move a booked return pickup through its milestones / update agent details. */
+  updateReturnPickup: (id: string, body: ReturnPickupUpdate) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/return/pickup`, { method: 'PATCH', body }),
+  /** Refunds/returns work queue with stage filter + summary tiles. */
+  listRefunds: (params: { page?: number; stage?: string; q?: string } = {}) =>
+    req<AdminRefundListDto>(`/api/admin/orders/refunds${qs(params)}`),
+  /** Confirm a manually-settled (COD bank/UPI) payout went out. */
+  completeRefund: (id: string, refundId: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/refunds/${encodeURIComponent(refundId)}/complete`, {
+      method: 'POST',
+    }),
+  /** "Check refund status" against the Razorpay gateway. */
+  syncRefund: (id: string, refundId: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/refunds/${encodeURIComponent(refundId)}/sync`, {
+      method: 'POST',
+    }),
   invoiceUrl: (id: string) => `${BASE}/api/admin/orders/${id}/invoice`,
 };
 
@@ -429,6 +474,9 @@ export const storesAdminApi = {
       method: 'PUT',
       body: { sku, stock },
     }),
+  /** One SKU's shelf stock across every store (catalog availability editor). */
+  stockBySku: (sku: string) =>
+    req<{ data: SkuStoreStockDto[] }>(`/api/admin/stores/stock?sku=${encodeURIComponent(sku)}`),
 };
 
 export const cmsAdminApi = {
@@ -448,6 +496,12 @@ export const cmsAdminApi = {
 
 export const dashboardApi = {
   get: () => req<{ data: DashboardDto }>('/api/admin/dashboard'),
+};
+
+export const settingsAdminApi = {
+  get: () => req<{ data: StoreSettingsDto }>('/api/admin/settings'),
+  update: (body: StoreSettingsInput) =>
+    req<{ data: StoreSettingsDto }>('/api/admin/settings', { method: 'PATCH', body }),
 };
 
 export const auditApi = {

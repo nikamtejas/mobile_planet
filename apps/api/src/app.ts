@@ -31,6 +31,7 @@ import { addressRouter } from './routes/address.route';
 import { serviceabilityRouter } from './routes/serviceability.route';
 import { orderRouter } from './routes/order.route';
 import { paymentRouter } from './routes/payment.route';
+import { settingsRouter } from './routes/settings.route';
 import { errorHandler, notFound } from './middleware/error';
 
 /** Build the Express app (no listen) so it can be imported in tests too. */
@@ -113,6 +114,7 @@ export function createApp() {
   app.use('/api/stores', storeRouter);
   app.use('/api/cms', cachePublic, cmsRouter);
   app.use('/api/newsletter', newsletterRouter);
+  app.use('/api/settings', settingsRouter);
 
   app.use(notFound);
   app.use(errorHandler);

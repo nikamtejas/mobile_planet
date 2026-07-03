@@ -1,6 +1,7 @@
 import type {
   PickupOptionsDto,
   PickupStoreDto,
+  SkuStoreStockDto,
   StoreInput,
   StoreLocationDto,
   StoreStockDto,
@@ -112,6 +113,18 @@ export async function consumeStoreStock(
 export async function listStoreStock(storeId: string): Promise<StoreStockDto[]> {
   const rows = await StoreStockModel.find({ storeId }).sort({ sku: 1 }).lean();
   return rows.map((r) => ({ sku: r.sku, stock: r.stock }));
+}
+
+/** One SKU's shelf stock across every store — the catalog's per-variant
+ *  store-availability editor. Stores without a row show 0. */
+export async function listSkuStoreStock(sku: string): Promise<SkuStoreStockDto[]> {
+  const [allStoresRaw, rows] = await Promise.all([
+    StoreLocationModel.find({}).sort({ city: 1 }).lean(),
+    StoreStockModel.find({ sku }).lean(),
+  ]);
+  const allStores = allStoresRaw as unknown as Lean[];
+  const byStore = new Map(rows.map((r) => [String(r.storeId), r.stock]));
+  return allStores.map((s) => ({ store: toDto(s), stock: byStore.get(String(s._id)) ?? 0 }));
 }
 
 export async function setStoreStock(storeId: string, sku: string, stock: number): Promise<StoreStockDto> {

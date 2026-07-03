@@ -98,6 +98,19 @@ export async function addUserMessage(userId: string, body: string): Promise<Supp
   return toThreadDto(t);
 }
 
+/** Post a staff-side note into a customer's thread by user id (used by system
+ *  flows like return updates, so the conversation lives in one place). */
+export async function addStaffMessageForUser(
+  userId: string,
+  body: string,
+  staffId?: string,
+): Promise<void> {
+  const t = await getOrCreateThread(userId);
+  pushMessage(t, { sender: 'staff', body, ...(staffId ? { staffId } : {}) });
+  t.status = 'open';
+  await t.save();
+}
+
 /* -------------------------------- Staff --------------------------------- */
 
 export async function listThreads(): Promise<SupportThreadSummaryDto[]> {

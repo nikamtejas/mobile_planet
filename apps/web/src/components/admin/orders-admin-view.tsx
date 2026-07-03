@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, FileText } from 'lucide-react';
 import { ordersAdminApi, getToken } from '@/lib/client-api';
+import { RefundRecords, ReturnAdminPanel } from '@/components/admin/refund-widgets';
 import { OrderSummary } from '@/components/checkout/order-summary';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -104,6 +105,9 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
         {order.refund && order.refund.status !== 'none' && (
           <Badge variant="accent">refunded {formatInr(order.refund.amount)}</Badge>
         )}
+        {order.returnRequest?.status === 'requested' && (
+          <Badge variant="destructive">return requested</Badge>
+        )}
       </div>
 
       {open && (
@@ -165,6 +169,9 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
               <FileText className="h-3.5 w-3.5" /> Invoice
             </button>
           </div>
+
+          <ReturnAdminPanel order={order} onChanged={onChanged} />
+          <RefundRecords order={order} onChanged={onChanged} />
 
           <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
             <span className="text-xs font-semibold uppercase text-muted-foreground">Refund</span>

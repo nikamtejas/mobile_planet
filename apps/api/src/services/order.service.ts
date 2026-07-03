@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import type {
   AddressDto,
   AdminOrderQuery,
+  AdminRefundListDto,
+  AdminRefundQuery,
+  CarrierCode,
   CreateOrderInput,
   OrderDto,
   OrderStatus,
@@ -9,7 +12,17 @@ import type {
   PaymentMethod,
   PaymentStatus,
   RazorpayHandoff,
+  RefundGateway,
   RefundInput,
+  RefundQueueSummaryDto,
+  RefundRecordStatus,
+  ReturnDecision,
+  ReturnMethod,
+  ReturnPickupStatus,
+  ReturnPickupUpdate,
+  ReturnRequestInput,
+  ReturnStatus,
+  ReturnType_,
 } from '@mobile-planet/types';
 import { ApiError } from '../utils/errors';
 import { buildPaginationMeta, pageSkip } from '../utils/pagination';
@@ -22,12 +35,15 @@ import { recomputeAggregates } from './catalog.service';
 import { ProductVariantModel } from '../models/product-variant.model';
 import { computeTotals } from './pricing.service';
 import { couponToLike, redeemCoupon, validateCoupon } from './coupon.service';
-import { createRazorpayOrder, publicKeyId, refundPayment } from './razorpay.service';
+import { createRazorpayOrder, fetchRefund, publicKeyId, refundPayment } from './razorpay.service';
 import { generateInvoice } from './invoice.service';
 import { notifyOrderConfirmed, notifyUserEmail } from './notification.service';
 import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
+import { getReturnWindowDays } from './settings.service';
+import { addStaffMessageForUser, addUserMessage } from './support.service';
 import { assertStoreStock, consumeStoreStock } from './store.service';
 import { StoreLocationModel } from '../models/store-location.model';
+import { getCarrier } from './carrier.service';
 
 function genOrderNo(): string {
   return `MP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -230,6 +246,69 @@ export async function getOrder(userId: string, id: string): Promise<OrderDoc> {
   return order;
 }
 
+/** Customer: request a return on a delivered, paid order (within the
+ *  admin-configured window). 'refund' = money back; 'exchange' = "Return &
+ *  Buy" store credit. */
+export async function requestReturn(
+  userId: string,
+  id: string,
+  input: ReturnRequestInput,
+): Promise<OrderDto> {
+  const order = await OrderModel.findOne({ _id: id, userId });
+  if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  if (order.returnRequest) {
+    throw new ApiError(409, 'RETURN_EXISTS', 'A return has already been requested for this order');
+  }
+  if (order.status !== 'delivered' || order.paymentStatus !== 'paid') {
+    throw new ApiError(409, 'NOT_RETURNABLE', 'Only delivered, paid orders can be returned');
+  }
+  const windowDays = await getReturnWindowDays();
+  const deliveredAt = [...order.timeline].reverse().find((e) => e.status === 'delivered')?.at;
+  if (deliveredAt && Date.now() - deliveredAt.getTime() > windowDays * 24 * 60 * 60 * 1000) {
+    throw new ApiError(
+      409,
+      'RETURN_WINDOW_CLOSED',
+      `This order was delivered more than ${windowDays} days ago — the return window has closed`,
+    );
+  }
+
+  // Drop-off returns are anchored to a real store + appointment slot (any
+  // store accepts returns — no stock check needed, unlike pickup orders).
+  const dropStore =
+    input.method === 'dropoff' ? await StoreLocationModel.findById(input.storeId).lean() : null;
+  if (input.method === 'dropoff' && !dropStore) {
+    throw new ApiError(404, 'STORE_NOT_FOUND', 'Drop-off store not found');
+  }
+
+  order.returnRequest = {
+    type: input.type,
+    status: 'requested',
+    reason: input.reason,
+    method: input.method,
+    requestedAt: new Date(),
+    ...(dropStore
+      ? {
+          storeId: dropStore._id,
+          storeName: dropStore.name,
+          ...(input.slot ? { dropSlot: input.slot } : {}),
+        }
+      : {}),
+  };
+  await order.save();
+
+  // Mirror the request into the customer's support chat so the follow-up
+  // conversation happens where the user already talks to us.
+  const label = input.type === 'exchange' ? 'Return & Buy (store credit)' : 'Refund';
+  const how = dropStore
+    ? `drop-off at ${dropStore.name}${input.slot ? `, ${input.slot}` : ''}`
+    : 'courier pickup';
+  await addUserMessage(
+    userId,
+    `Return request — order ${order.orderNo} (${label}, ${how}): ${input.reason}`,
+  );
+  return toOrderDto(order);
+}
+
 interface ToDtoExtras {
   razorpay?: RazorpayHandoff;
   customer?: { id: string; name?: string; mobile?: string };
@@ -303,6 +382,73 @@ export function toOrderDto(order: OrderDoc, extras: ToDtoExtras = {}): OrderDto 
             amount: order.refundAmount ?? 0,
             ...(order.refundReason ? { reason: order.refundReason } : {}),
             ...(order.refundedAt ? { refundedAt: order.refundedAt.toISOString() } : {}),
+          },
+        }
+      : {}),
+    ...(order.refunds && order.refunds.length > 0
+      ? {
+          refunds: order.refunds.map((r) => ({
+            refundId: r.refundId,
+            gateway: r.gateway as RefundGateway,
+            amount: r.amount,
+            status: r.status as RefundRecordStatus,
+            initiatedAt: (r.initiatedAt ?? new Date()).toISOString(),
+            ...(r.reason ? { reason: r.reason } : {}),
+            ...(r.expectedBy ? { expectedBy: r.expectedBy.toISOString() } : {}),
+            ...(r.completedAt ? { completedAt: r.completedAt.toISOString() } : {}),
+            ...(r.failReason ? { failReason: r.failReason } : {}),
+          })),
+        }
+      : {}),
+    ...(order.returnRequest
+      ? {
+          returnRequest: {
+            type: order.returnRequest.type as ReturnType_,
+            status: order.returnRequest.status as ReturnStatus,
+            reason: order.returnRequest.reason,
+            method: (order.returnRequest.method ?? 'pickup') as ReturnMethod,
+            requestedAt: (order.returnRequest.requestedAt ?? new Date()).toISOString(),
+            ...(order.returnRequest.storeId
+              ? { storeId: String(order.returnRequest.storeId) }
+              : {}),
+            ...(order.returnRequest.storeName ? { storeName: order.returnRequest.storeName } : {}),
+            ...(order.returnRequest.dropSlot ? { dropSlot: order.returnRequest.dropSlot } : {}),
+            ...(order.returnRequest.receivedAt
+              ? { receivedAt: order.returnRequest.receivedAt.toISOString() }
+              : {}),
+            ...(order.returnRequest.resolvedAt
+              ? { resolvedAt: order.returnRequest.resolvedAt.toISOString() }
+              : {}),
+            ...(order.returnRequest.creditCouponCode
+              ? { creditCouponCode: order.returnRequest.creditCouponCode }
+              : {}),
+            ...(order.returnRequest.pickup
+              ? {
+                  pickup: {
+                    carrier: order.returnRequest.pickup.carrier as CarrierCode,
+                    trackingId: order.returnRequest.pickup.trackingId,
+                    status: order.returnRequest.pickup.status as ReturnPickupStatus,
+                    ...(order.returnRequest.pickup.agentName
+                      ? { agentName: order.returnRequest.pickup.agentName }
+                      : {}),
+                    ...(order.returnRequest.pickup.agentPhone
+                      ? { agentPhone: order.returnRequest.pickup.agentPhone }
+                      : {}),
+                    ...(order.returnRequest.pickup.lastLocation
+                      ? { lastLocation: order.returnRequest.pickup.lastLocation }
+                      : {}),
+                    ...(order.returnRequest.pickup.expectedAt
+                      ? { expectedAt: order.returnRequest.pickup.expectedAt.toISOString() }
+                      : {}),
+                    events: order.returnRequest.pickup.events.map((e) => ({
+                      status: e.status as ReturnPickupStatus,
+                      at: (e.at ?? new Date()).toISOString(),
+                      ...(e.location ? { location: e.location } : {}),
+                      ...(e.note ? { note: e.note } : {}),
+                    })),
+                  },
+                }
+              : {}),
           },
         }
       : {}),
@@ -397,7 +543,18 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
     order.paymentStatus = 'paid';
     order.paidAt = new Date();
   }
-  await order.save();
+  // Cancelling a paid order refunds the balance automatically — money must
+  // never strand on a cancelled order. (initiateRefund saves the doc.)
+  if (status === 'cancelled' && order.paymentStatus === 'paid' && order.refundStatus !== 'full') {
+    const record = await initiateRefund(order, { reason: 'Order cancelled' });
+    void notifyUserEmail(
+      String(order.userId),
+      `Order ${order.orderNo} cancelled — refund initiated`,
+      `Hi,\n\nYour order ${order.orderNo} was cancelled and a refund of ₹${Math.round(record.amount / 100)} has been initiated.\n\n${record.gateway === 'razorpay' ? 'It will reach your original payment method within 5–7 working days.' : 'Our team will contact you to arrange the bank/UPI payout.'}\n\n— Mobile Planet`,
+    );
+  } else {
+    await order.save();
+  }
   return toOrderDto(order);
 }
 
@@ -423,9 +580,22 @@ export async function adminMarkPaid(id: string): Promise<OrderDto> {
   return toOrderDto(order);
 }
 
-/** Refund an order: Razorpay refund API for online, manual credit for COD. */
-export async function refundOrder(id: string, input: RefundInput): Promise<OrderDto> {
-  const order = await adminFindOrder(id);
+/* Refund timelines shown to the customer as "expected by". */
+const RAZORPAY_REFUND_DAYS = 7; // gateway credits the source in 5–7 working days
+const MANUAL_REFUND_DAYS = 3; // ops arranges the COD bank/UPI payout
+
+interface RefundRecordLike {
+  refundId: string;
+  gateway: RefundGateway;
+  amount: number;
+  status: RefundRecordStatus;
+}
+
+/** Start a refund on a loaded order and persist it. Razorpay refunds are
+ *  tracked as 'processing' until the gateway reports them processed ("Check
+ *  status" in the refunds console); COD payouts stay 'initiated' until ops
+ *  confirms the bank/UPI transfer. Keeps the aggregate refund fields in sync. */
+async function initiateRefund(order: OrderDoc, input: RefundInput): Promise<RefundRecordLike> {
   if (order.refundStatus === 'full') {
     throw new ApiError(409, 'ALREADY_REFUNDED', 'This order is already fully refunded');
   }
@@ -441,20 +611,392 @@ export async function refundOrder(id: string, input: RefundInput): Promise<Order
     throw new ApiError(400, 'INVALID_REFUND_AMOUNT', 'Refund amount exceeds refundable balance');
   }
 
-  // Online orders go through Razorpay; COD refunds are recorded manually.
+  // Online orders go through Razorpay; COD refunds are settled manually.
+  const gateway: RefundGateway = order.paymentMethod === 'razorpay' ? 'razorpay' : 'manual';
   let refundId = `manual_${crypto.randomBytes(6).toString('hex')}`;
-  if (order.paymentMethod === 'razorpay') {
+  if (gateway === 'razorpay') {
     const refund = await refundPayment(order.razorpayPaymentId ?? undefined, amount);
     refundId = refund.id;
   }
+  const status: RefundRecordStatus = gateway === 'razorpay' ? 'processing' : 'initiated';
+
+  const now = new Date();
+  const days = gateway === 'razorpay' ? RAZORPAY_REFUND_DAYS : MANUAL_REFUND_DAYS;
+  order.refunds.push({
+    refundId,
+    gateway,
+    amount,
+    status,
+    ...(input.reason ? { reason: input.reason } : {}),
+    initiatedAt: now,
+    expectedBy: new Date(now.getTime() + days * 24 * 60 * 60 * 1000),
+  });
 
   const totalRefunded = alreadyRefunded + amount;
   order.refundAmount = totalRefunded;
   order.refundId = refundId;
-  order.refundedAt = new Date();
+  order.refundedAt = now;
   if (input.reason) order.refundReason = input.reason;
   order.refundStatus = totalRefunded >= order.totals.total ? 'full' : 'partial';
   if (order.refundStatus === 'full') order.paymentStatus = 'refunded';
   await order.save();
+  return { refundId, gateway, amount, status };
+}
+
+/** Refund an order (admin "Issue refund"): Razorpay refund API for online,
+ *  manually-settled payout for COD. */
+export async function refundOrder(id: string, input: RefundInput): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const record = await initiateRefund(order, input);
+  const eta =
+    record.gateway === 'razorpay'
+      ? 'It will reach your original payment method within 5–7 working days.'
+      : 'Our team will contact you to arrange the bank/UPI payout within 2–3 working days.';
+  void notifyUserEmail(
+    String(order.userId),
+    `Refund initiated — order ${order.orderNo}`,
+    `Hi,\n\nA refund of ₹${Math.round(record.amount / 100)} has been initiated for order ${order.orderNo}${input.reason ? ` (${input.reason})` : ''}.\n\n${eta}\n\nTrack it here: /order/${String(order._id)}\n\n— Mobile Planet`,
+  );
   return toOrderDto(order);
+}
+
+function findRefundRecord(order: OrderDoc, refundId: string) {
+  const rec = order.refunds.find((r) => r.refundId === refundId);
+  if (!rec) throw new ApiError(404, 'REFUND_NOT_FOUND', 'No refund with that id on this order');
+  return rec;
+}
+
+/** Ops: confirm a manually-settled (COD bank/UPI) payout actually went out. */
+export async function completeManualRefund(orderId: string, refundId: string): Promise<OrderDto> {
+  const order = await adminFindOrder(orderId);
+  const rec = findRefundRecord(order, refundId);
+  if (rec.gateway === 'razorpay') {
+    throw new ApiError(409, 'GATEWAY_REFUND', 'Razorpay refunds complete via "Check status", not manually');
+  }
+  if (rec.status === 'completed') {
+    throw new ApiError(409, 'ALREADY_COMPLETED', 'This refund is already completed');
+  }
+  rec.status = 'completed';
+  rec.completedAt = new Date();
+  await order.save();
+  void notifyUserEmail(
+    String(order.userId),
+    `Refund completed — order ${order.orderNo}`,
+    `Hi,\n\nYour refund of ₹${Math.round(rec.amount / 100)} for order ${order.orderNo} has been paid out. It may take a little time to reflect with your bank.\n\n— Mobile Planet`,
+  );
+  return toOrderDto(order);
+}
+
+/** Ops: ask Razorpay where a refund stands ("Check status") and mirror the
+ *  answer. A gateway-reported failure rolls the refunded amount back so the
+ *  refund can be retried. */
+export async function syncRefundStatus(orderId: string, refundId: string): Promise<OrderDto> {
+  const order = await adminFindOrder(orderId);
+  const rec = findRefundRecord(order, refundId);
+  if (rec.gateway !== 'razorpay') {
+    throw new ApiError(409, 'NOT_GATEWAY_REFUND', 'Only Razorpay refunds can be checked with the gateway');
+  }
+  if (rec.status === 'completed' || rec.status === 'failed') return toOrderDto(order);
+
+  const remote = await fetchRefund(rec.refundId);
+  if (remote.status === 'processed') {
+    rec.status = 'completed';
+    rec.completedAt = new Date();
+    await order.save();
+    void notifyUserEmail(
+      String(order.userId),
+      `Refund completed — order ${order.orderNo}`,
+      `Hi,\n\nYour refund of ₹${Math.round(rec.amount / 100)} for order ${order.orderNo} has been processed and should now reflect on your original payment method.\n\n— Mobile Planet`,
+    );
+  } else if (remote.status === 'failed') {
+    rec.status = 'failed';
+    rec.failReason = 'The payment gateway reported this refund as failed';
+    const totalRefunded = Math.max(0, (order.refundAmount ?? 0) - rec.amount);
+    order.refundAmount = totalRefunded;
+    order.refundStatus =
+      totalRefunded <= 0 ? 'none' : totalRefunded >= order.totals.total ? 'full' : 'partial';
+    if (order.paymentStatus === 'refunded' && order.refundStatus !== 'full') {
+      order.paymentStatus = 'paid';
+    }
+    await order.save();
+  }
+  // Gateway 'pending' → still processing; nothing changes.
+  return toOrderDto(order);
+}
+
+/** Admin: approve/reject a pending return. Approval only clears the item to
+ *  travel back (courier pickup or store drop-off); money/credit is issued when
+ *  ops marks it received — the marketplace "refund after we get the item back"
+ *  flow. */
+export async function decideReturn(
+  id: string,
+  decision: ReturnDecision,
+  staffId?: string,
+): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const rr = order.returnRequest;
+  if (!rr || rr.status !== 'requested') {
+    throw new ApiError(409, 'NO_PENDING_RETURN', 'This order has no pending return request');
+  }
+  const userId = String(order.userId);
+  const note = decision.note ? ` — ${decision.note}` : '';
+
+  if (decision.action === 'reject') {
+    rr.status = 'rejected';
+    rr.resolvedAt = new Date();
+    await order.save();
+    await addStaffMessageForUser(
+      userId,
+      `Return update — order ${order.orderNo}: request declined${note}.`,
+      staffId,
+    );
+    return toOrderDto(order);
+  }
+
+  rr.status = 'approved';
+  rr.resolvedAt = new Date();
+
+  // Pickup returns: book the reverse pickup with the carrier right away, so
+  // the customer immediately sees a tracking id and an expected date.
+  let how: string;
+  if (rr.method === 'pickup') {
+    const a = order.address;
+    const booked = await getCarrier().schedulePickup({
+      orderNo: order.orderNo,
+      address: {
+        name: a.name,
+        phone: a.phone,
+        line1: a.line1,
+        ...(a.line2 ? { line2: a.line2 } : {}),
+        city: a.city,
+        state: a.state,
+        pincode: a.pincode,
+      },
+    });
+    // set() lets mongoose cast the plain object (incl. events) into subdocs.
+    order.set('returnRequest.pickup', {
+      carrier: booked.carrier,
+      trackingId: booked.trackingId,
+      status: 'scheduled',
+      expectedAt: booked.expectedAt,
+      events: [{ status: 'scheduled', at: new Date(), note: 'Reverse pickup booked' }],
+    });
+    how = `Keep the device, box and accessories ready — our pickup agent is expected by ${fmtDay(booked.expectedAt)} (tracking ${booked.trackingId}).`;
+  } else {
+    how = `Drop off the device at ${rr.storeName ?? 'the selected store'}${rr.dropSlot ? ` (${rr.dropSlot})` : ''} — carry the order number and a valid ID.`;
+  }
+  await order.save();
+
+  const what = rr.type === 'exchange' ? 'store credit' : 'refund';
+  await addStaffMessageForUser(
+    userId,
+    `Return update — order ${order.orderNo}: approved${note}. ${how} Your ${what} is issued right after a quick inspection once we receive the device.`,
+    staffId,
+  );
+  return toOrderDto(order);
+}
+
+const fmtDay = (d: Date): string =>
+  d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/** Ops (or, later, a carrier webhook): move a booked return pickup through its
+ *  milestones and/or update agent details. Every call appends a tracking event
+ *  so the customer sees the same trail an Amazon pickup shows. */
+export async function updateReturnPickup(
+  id: string,
+  input: ReturnPickupUpdate,
+  staffId?: string,
+): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const rr = order.returnRequest;
+  const p = rr?.pickup;
+  if (!rr || !p) {
+    throw new ApiError(409, 'NO_PICKUP', 'This order has no booked return pickup');
+  }
+  if (p.status === 'picked_up' || rr.status === 'received' || rr.status === 'rejected') {
+    throw new ApiError(409, 'PICKUP_CLOSED', 'This pickup is already completed');
+  }
+
+  if (input.agentName) p.agentName = input.agentName;
+  if (input.agentPhone) p.agentPhone = input.agentPhone;
+  if (input.location) p.lastLocation = input.location;
+  if (input.expectedAt) p.expectedAt = new Date(input.expectedAt);
+  const status: ReturnPickupStatus = input.status ?? (p.status as ReturnPickupStatus);
+  p.status = status;
+  p.events.push({
+    status,
+    at: new Date(),
+    ...(input.location ? { location: input.location } : {}),
+    ...(input.note ? { note: input.note } : {}),
+  });
+  await order.save();
+
+  // Nudge the customer on the milestones that matter.
+  const userId = String(order.userId);
+  if (input.status === 'agent_assigned' && p.agentName) {
+    await addStaffMessageForUser(
+      userId,
+      `Pickup update — order ${order.orderNo}: ${p.agentName}${p.agentPhone ? ` (${p.agentPhone})` : ''} will collect your device${p.expectedAt ? `, expected by ${fmtDay(p.expectedAt)}` : ''}.`,
+      staffId,
+    );
+  } else if (input.status === 'out_for_pickup') {
+    await addStaffMessageForUser(
+      userId,
+      `Pickup update — order ${order.orderNo}: ${p.agentName ?? 'our pickup agent'} is out for pickup${p.lastLocation ? ` near ${p.lastLocation}` : ''} — please keep the device ready.`,
+      staffId,
+    );
+  } else if (input.status === 'picked_up') {
+    await addStaffMessageForUser(
+      userId,
+      `Pickup update — order ${order.orderNo}: your device was collected. It now goes through a quick inspection, after which your ${rr.type === 'exchange' ? 'store credit' : 'refund'} is issued.`,
+      staffId,
+    );
+  } else if (input.status === 'failed') {
+    await addStaffMessageForUser(
+      userId,
+      `Pickup update — order ${order.orderNo}: the pickup attempt did not go through${input.note ? ` (${input.note})` : ''}. We are rescheduling it — no action needed from you.`,
+      staffId,
+    );
+  }
+  return toOrderDto(order);
+}
+
+/** Ops: the returned item arrived (store drop-off or courier return) and passed
+ *  inspection. Refund-type returns start the money-back refund; exchange-type
+ *  returns issue the single-use store-credit coupon (Return & Buy). */
+export async function receiveReturn(id: string, staffId?: string): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const rr = order.returnRequest;
+  if (!rr || rr.status !== 'approved') {
+    throw new ApiError(409, 'RETURN_NOT_APPROVED', 'This order has no approved return awaiting receipt');
+  }
+  rr.status = 'received';
+  rr.receivedAt = new Date();
+  const userId = String(order.userId);
+
+  if (rr.type === 'refund') {
+    // initiateRefund saves the order, persisting the received status with it.
+    const record = await initiateRefund(order, { reason: `Return received: ${rr.reason}` });
+    const eta =
+      record.gateway === 'razorpay'
+        ? '5–7 working days to your original payment method'
+        : '2–3 working days once our team confirms your bank/UPI details';
+    await addStaffMessageForUser(
+      userId,
+      `Return update — order ${order.orderNo}: item received and inspected. Your refund of ₹${Math.round(record.amount / 100)} has been initiated — expect it within ${eta}.`,
+      staffId,
+    );
+    return toOrderDto(order);
+  }
+
+  // Exchange ("Return & Buy"): store credit for the amount actually paid,
+  // issued as a single-use flat coupon usable at checkout.
+  const credit = order.totals.total - (order.refundAmount ?? 0);
+  const code = `RB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  await CouponModel.create({
+    code,
+    type: 'flat',
+    value: credit,
+    minCartAmount: 0,
+    usageLimit: 1,
+    perUserLimit: 1,
+    active: true,
+    expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
+  });
+  rr.creditCouponCode = code;
+  // Close the money trail on the original order — the paid amount now lives
+  // in the credit coupon, so the order leaves revenue like a full refund.
+  const now = new Date();
+  order.refunds.push({
+    refundId: `credit_${code}`,
+    gateway: 'store_credit',
+    amount: credit,
+    status: 'completed',
+    reason: 'Return & Buy store credit issued',
+    initiatedAt: now,
+    completedAt: now,
+  });
+  order.refundStatus = 'full';
+  order.refundAmount = order.totals.total;
+  order.refundId = `credit_${code}`;
+  order.refundReason = 'Return & Buy store credit issued';
+  order.refundedAt = now;
+  order.paymentStatus = 'refunded';
+  await order.save();
+  await addStaffMessageForUser(
+    userId,
+    `Return update — order ${order.orderNo}: item received. Your store credit code is ${code} (worth ₹${Math.round(credit / 100)}, valid for 90 days). Apply it as a coupon at checkout on your next phone.`,
+    staffId,
+  );
+  return toOrderDto(order);
+}
+
+/** Everything money-back in one queue for the ops console: pending return
+ *  decisions, items travelling back, refunds in flight, settled and failed. */
+export async function adminListRefunds(query: AdminRefundQuery): Promise<AdminRefundListDto> {
+  const stageFilter: Record<string, Record<string, unknown>> = {
+    requested: { 'returnRequest.status': 'requested' },
+    awaiting_item: { 'returnRequest.status': 'approved' },
+    processing: { refunds: { $elemMatch: { status: { $in: ['initiated', 'processing'] } } } },
+    completed: { refunds: { $elemMatch: { status: 'completed' } } },
+    failed: { refunds: { $elemMatch: { status: 'failed' } } },
+  };
+  const filter: Record<string, unknown> = query.stage
+    ? { ...stageFilter[query.stage] }
+    : { $or: [{ returnRequest: { $exists: true } }, { 'refunds.0': { $exists: true } }] };
+  if (query.q) filter.orderNo = new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+
+  const [orders, total, summary] = await Promise.all([
+    OrderModel.find(filter)
+      .sort({ updatedAt: -1 })
+      .skip(pageSkip(query.page, query.limit))
+      .limit(query.limit),
+    OrderModel.countDocuments(filter),
+    refundQueueSummary(),
+  ]);
+
+  const userIds = [...new Set(orders.map((o) => String(o.userId)))];
+  const users = await UserModel.find({ _id: { $in: userIds } })
+    .select('name mobile')
+    .lean();
+  const byId = new Map(users.map((u) => [String(u._id), u]));
+
+  return {
+    data: orders.map((o) => {
+      const u = byId.get(String(o.userId));
+      return toOrderDto(o, {
+        customer: {
+          id: String(o.userId),
+          ...(u?.name ? { name: u.name } : {}),
+          ...(u?.mobile ? { mobile: u.mobile } : {}),
+        },
+      });
+    }),
+    meta: buildPaginationMeta({ page: query.page, limit: query.limit, total }),
+    summary,
+  };
+}
+
+async function refundQueueSummary(): Promise<RefundQueueSummaryDto> {
+  const [pendingReturns, awaitingItem, byStatus] = await Promise.all([
+    OrderModel.countDocuments({ 'returnRequest.status': 'requested' }),
+    OrderModel.countDocuments({ 'returnRequest.status': 'approved' }),
+    OrderModel.aggregate<{ _id: string; count: number; amount: number }>([
+      { $unwind: '$refunds' },
+      { $group: { _id: '$refunds.status', count: { $sum: 1 }, amount: { $sum: '$refunds.amount' } } },
+    ]),
+  ]);
+  const get = (s: string) => byStatus.find((r) => r._id === s) ?? { count: 0, amount: 0 };
+  const initiated = get('initiated');
+  const processing = get('processing');
+  const completed = get('completed');
+  return {
+    pendingReturns,
+    awaitingItem,
+    inProgress: {
+      count: initiated.count + processing.count,
+      amount: initiated.amount + processing.amount,
+    },
+    completed: { count: completed.count, amount: completed.amount },
+  };
 }

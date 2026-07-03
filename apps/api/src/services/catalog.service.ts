@@ -1,4 +1,5 @@
 import { parse } from 'csv-parse/sync';
+import * as XLSX from 'xlsx';
 import type { SortOrder, Types } from 'mongoose';
 import type { ZodError } from 'zod';
 import {
@@ -11,7 +12,9 @@ import {
   type ProductCardDto,
   type ProductDetailDto,
   type ProductImage,
+  type ProductImportRow,
   type ProductListQuery,
+  type ProductSpecs,
   type RefurbGrade,
   type TypeaheadQuery,
   type VariantDto,
@@ -106,6 +109,13 @@ function toVariantDto(v: Lean<ProductVariant>): VariantDto {
     inStock: v.stock > 0,
     images: mapImages(v.images),
   };
+}
+
+/** Stored specs subdocs carry nulls for unset keys; the API contract uses "absent". */
+function cleanSpecs(s: NonNullable<Product['specs']>): ProductSpecs {
+  return Object.fromEntries(
+    Object.entries(s).filter(([, v]) => v !== undefined && v !== null),
+  ) as ProductSpecs;
 }
 
 function toCardDto(p: Lean<Product>, brand: Lean<Brand> | undefined): ProductCardDto {
@@ -235,6 +245,7 @@ export async function getProductBySlug(slug: string): Promise<ProductDetailDto> 
     ramOptions: product.ramOptions ?? [],
     storageOptions: product.storageOptions ?? [],
     ...(category ? { category: toCategoryDto(category) } : {}),
+    ...(product.specs ? { specs: cleanSpecs(product.specs) } : {}),
     ...(product.refurb
       ? {
           refurb: {
@@ -355,10 +366,31 @@ export async function deleteVariant(id: string) {
   await recomputeAggregates(variant.productId);
 }
 
-/* ------------------------------ CSV import ------------------------------ */
+/* ------------------------- CSV / Excel bulk import ------------------------- */
 
 function zodMessage(err: ZodError): string {
   return err.issues.map((i) => `${i.path.join('.') || 'row'}: ${i.message}`).join('; ');
+}
+
+/** Collect the spec columns present on a row into a `specs` subdoc (or null). */
+function specsFromRow(r: ProductImportRow): ProductSpecs | null {
+  const entries = Object.entries({
+    displaySizeInch: r.displaySizeInch,
+    displayType: r.displayType,
+    refreshRateHz: r.refreshRateHz,
+    resolution: r.resolution,
+    processor: r.processor,
+    rearCamera: r.rearCamera,
+    frontCamera: r.frontCamera,
+    batteryMah: r.batteryMah,
+    chargingW: r.chargingW,
+    os: r.os,
+    weightG: r.weightG,
+    sim: r.sim,
+    expandableStorage: r.expandableStorage,
+    nfc: r.nfc,
+  }).filter(([, v]) => v !== undefined);
+  return entries.length > 0 ? (Object.fromEntries(entries) as ProductSpecs) : null;
 }
 
 export async function importProductsCsv(csvText: string): Promise<ImportReport> {
@@ -371,7 +403,39 @@ export async function importProductsCsv(csvText: string): Promise<ImportReport> 
   } catch (e) {
     throw new ApiError(422, 'CSV_PARSE_ERROR', e instanceof Error ? e.message : 'Invalid CSV');
   }
+  return importProductRecords(records);
+}
 
+/** Excel (.xlsx/.xls) upload: first worksheet, header row = the same column
+ *  names as the CSV. Cells are normalised to trimmed strings so both formats
+ *  share one validation/import path. */
+export async function importProductsExcel(buffer: Buffer): Promise<ImportReport> {
+  let records: Record<string, string>[];
+  try {
+    const wb = XLSX.read(buffer, { type: 'buffer' });
+    const sheetName = wb.SheetNames[0];
+    const sheet = sheetName ? wb.Sheets[sheetName] : undefined;
+    if (!sheet) throw new Error('The workbook has no sheets');
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, {
+      raw: false, // formatted strings, not raw cell values
+      defval: '', // blank cells arrive as '' like CSV
+    });
+    records = rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).map(([k, v]) => [k.trim(), String(v ?? '').trim()]),
+      ),
+    );
+  } catch (e) {
+    throw new ApiError(
+      422,
+      'EXCEL_PARSE_ERROR',
+      e instanceof Error ? e.message : 'Invalid Excel file',
+    );
+  }
+  return importProductRecords(records);
+}
+
+async function importProductRecords(records: Record<string, string>[]): Promise<ImportReport> {
   const errors: ImportError[] = [];
   const validRows: { row: number; data: ReturnType<typeof productImportRowSchema.parse> }[] = [];
 
@@ -427,8 +491,14 @@ export async function importProductsCsv(csvText: string): Promise<ImportReport> 
     };
     if (categoryId) set.categoryId = categoryId;
     if (first.condition === 'refurbished' && first.refurbGrade && first.warrantyDays) {
-      set.refurb = { grade: first.refurbGrade, warrantyDays: first.warrantyDays };
+      set.refurb = {
+        grade: first.refurbGrade,
+        warrantyDays: first.warrantyDays,
+        ...(first.checkReport ? { checkReport: first.checkReport } : {}),
+      };
     }
+    const specs = specsFromRow(first);
+    if (specs) set.specs = specs;
 
     const product = await ProductModel.findOneAndUpdate({ slug }, { $set: set }, { upsert: true, new: true });
     if (!product) continue;

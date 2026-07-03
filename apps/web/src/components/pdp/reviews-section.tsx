@@ -163,9 +163,16 @@ export function ReviewsSection({
         {reviews.length === 0 && <li className="text-sm text-muted-foreground">No reviews yet.</li>}
         {reviews.map((r) => (
           <li key={r.id} className="border-t border-border pt-4">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Stars value={r.rating} />
               <span className="text-sm font-semibold">{r.author}</span>
+              <time dateTime={r.createdAt} className="text-xs text-muted-foreground">
+                {new Date(r.createdAt).toLocaleDateString('en-IN', {
+                  day: 'numeric',
+                  month: 'short',
+                  year: 'numeric',
+                })}
+              </time>
             </div>
             {r.title && <p className="mt-1 font-medium">{r.title}</p>}
             <p className="mt-1 text-sm text-muted-foreground">{r.body}</p>

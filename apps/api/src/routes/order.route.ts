@@ -20,6 +20,7 @@ import {
   listOrders,
   requestReturn,
   submitRefundDestination,
+  sweepRefundsInBackground,
   toOrderDto,
 } from '../services/order.service';
 
@@ -52,6 +53,9 @@ orderRouter.get('/', async (_req, res, next) => {
 orderRouter.get('/:id', async (req, res, next) => {
   try {
     const order = await getOrder(uid(res), req.params.id as string);
+    // Self-progressing refund tracker: reconcile in-flight gateway refunds in
+    // the background so the customer never waits on ops to "check status".
+    sweepRefundsInBackground(order);
     res.json({ data: toOrderDto(order) });
   } catch (err) {
     next(err);

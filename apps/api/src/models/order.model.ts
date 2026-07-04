@@ -70,6 +70,45 @@ const timelineSchema = new Schema(
   { _id: false },
 );
 
+const SHIPMENT_STATUSES = [
+  'booked',
+  'picked_up',
+  'in_transit',
+  'out_for_delivery',
+  'delivered',
+  'failed',
+];
+
+const shipmentEventSchema = new Schema(
+  {
+    status: { type: String, enum: SHIPMENT_STATUSES, required: true },
+    at: { type: Date, default: Date.now },
+    location: { type: String },
+    note: { type: String },
+  },
+  { _id: false },
+);
+
+/** Forward shipment: booked with the carrier when the order ships, then
+ *  tracked milestone by milestone (Amazon-style) until the agent hands it
+ *  over against the customer's delivery OTP. */
+const shipmentSchema = new Schema(
+  {
+    carrier: { type: String, enum: ['internal', 'dhl'], default: 'internal' },
+    trackingId: { type: String, required: true },
+    status: { type: String, enum: SHIPMENT_STATUSES, default: 'booked' },
+    agentName: { type: String },
+    agentPhone: { type: String },
+    lastLocation: { type: String },
+    expectedAt: { type: Date }, // estimated delivery date
+    deliveredAt: { type: Date },
+    attempts: { type: Number, default: 0 }, // failed delivery attempts
+    otp: { type: String }, // 4-digit handover code the customer shares
+    events: { type: [shipmentEventSchema], default: [] },
+  },
+  { _id: false },
+);
+
 const PICKUP_STATUSES = ['scheduled', 'agent_assigned', 'out_for_pickup', 'picked_up', 'failed'];
 
 const returnPickupEventSchema = new Schema(
@@ -189,6 +228,10 @@ const orderSchema = new Schema(
     razorpayPaymentId: { type: String },
     razorpaySignature: { type: String },
     paidAt: { type: Date },
+
+    // Delivery promise shown at checkout; the shipment carries the live EDD.
+    promisedAt: { type: Date },
+    shipment: { type: shipmentSchema },
     buybackRequestId: { type: Schema.Types.ObjectId, ref: 'BuybackRequest' },
 
     // Refund aggregates (kept in sync with the `refunds` records below).

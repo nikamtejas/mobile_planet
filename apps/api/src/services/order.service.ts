@@ -25,6 +25,8 @@ import type {
   ReturnRequestInput,
   ReturnStatus,
   ReturnType_,
+  ShipmentStatus,
+  ShipmentUpdate,
 } from '@mobile-planet/types';
 import { ApiError } from '../utils/errors';
 import { buildPaginationMeta, pageSkip } from '../utils/pagination';
@@ -53,6 +55,7 @@ import { addStaffMessageForUser, addUserMessage } from './support.service';
 import { assertStoreStock, consumeStoreStock } from './store.service';
 import { StoreLocationModel } from '../models/store-location.model';
 import { getCarrier } from './carrier.service';
+import { checkServiceability } from './serviceability.service';
 
 function genOrderNo(): string {
   return `MP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
@@ -165,6 +168,15 @@ export async function createOrder(
     buybackAdjustment: buyback?.amount ?? 0,
   });
 
+  // Delivery promise ("Arriving by …"): courier ETA for the destination
+  // pincode plus a day of warehouse processing. Pickup orders have a slot.
+  const promisedAt = pickupStore
+    ? undefined
+    : new Date(
+        Date.now() +
+          (checkServiceability(addressSnapshot.pincode).etaDays + 1) * 24 * 60 * 60 * 1000,
+      );
+
   const order = await OrderModel.create({
     orderNo: genOrderNo(),
     userId,
@@ -194,6 +206,7 @@ export async function createOrder(
     paymentStatus: 'pending',
     status: 'created',
     timeline: [{ status: 'created', at: new Date() }],
+    ...(promisedAt ? { promisedAt } : {}),
     ...(buyback ? { buybackRequestId: buyback.request._id } : {}),
   });
 
@@ -452,6 +465,37 @@ export function toOrderDto(order: OrderDoc, extras: ToDtoExtras = {}): OrderDto 
       at: (e.at ?? new Date()).toISOString(),
     })),
     createdAt: (order.createdAt ?? new Date()).toISOString(),
+    ...(order.promisedAt ? { promisedAt: order.promisedAt.toISOString() } : {}),
+    ...(order.shipment
+      ? {
+          shipment: {
+            carrier: order.shipment.carrier as CarrierCode,
+            trackingId: order.shipment.trackingId,
+            status: order.shipment.status as ShipmentStatus,
+            attempts: order.shipment.attempts ?? 0,
+            ...(order.shipment.agentName ? { agentName: order.shipment.agentName } : {}),
+            ...(order.shipment.agentPhone ? { agentPhone: order.shipment.agentPhone } : {}),
+            ...(order.shipment.lastLocation ? { lastLocation: order.shipment.lastLocation } : {}),
+            ...(order.shipment.expectedAt
+              ? { expectedAt: order.shipment.expectedAt.toISOString() }
+              : {}),
+            ...(order.shipment.deliveredAt
+              ? { deliveredAt: order.shipment.deliveredAt.toISOString() }
+              : {}),
+            // The handover OTP goes to the customer only — the agent has to
+            // collect it at the door, so admin responses never carry it.
+            ...(!admin && order.shipment.otp && order.shipment.status !== 'delivered'
+              ? { otp: order.shipment.otp }
+              : {}),
+            events: order.shipment.events.map((e) => ({
+              status: e.status as ShipmentStatus,
+              at: (e.at ?? new Date()).toISOString(),
+              ...(e.location ? { location: e.location } : {}),
+              ...(e.note ? { note: e.note } : {}),
+            })),
+          },
+        }
+      : {}),
     ...(order.invoicePath ? { invoiceUrl: `/api/orders/${String(order._id)}/invoice` } : {}),
     ...(razorpay ? { razorpay } : {}),
     ...(order.refundStatus && order.refundStatus !== 'none'
@@ -626,6 +670,156 @@ const STATUS_ORDER: OrderStatus[] = [
 ];
 
 /** Advance/adjust an order's fulfilment status (with a timeline entry). */
+/* ------------------------------------------------------------------ */
+/* Forward shipment — the order travelling to the customer            */
+/* ------------------------------------------------------------------ */
+
+/** COD settles at the doorstep; delivery closes the order status trail. */
+function settleDelivered(order: OrderDoc): void {
+  if (order.status !== 'delivered') {
+    order.status = 'delivered';
+    order.timeline.push({ status: 'delivered', at: new Date() });
+  }
+  if (order.paymentMethod === 'cod' && order.paymentStatus === 'pending') {
+    order.paymentStatus = 'paid';
+    order.paidAt = new Date();
+  }
+}
+
+/** Book the forward shipment the moment a delivery order ships: carrier
+ *  booking, live EDD for the destination pincode, and the 4-digit handover
+ *  OTP the agent must collect from the customer at the door. */
+async function bookShipment(order: OrderDoc): Promise<void> {
+  if (order.fulfilment?.mode === 'pickup' || order.shipment) return;
+  const a = order.address;
+  const booked = await getCarrier().bookDelivery({
+    orderNo: order.orderNo,
+    address: {
+      name: a.name,
+      phone: a.phone,
+      line1: a.line1,
+      ...(a.line2 ? { line2: a.line2 } : {}),
+      city: a.city,
+      state: a.state,
+      pincode: a.pincode,
+    },
+    etaDays: checkServiceability(a.pincode).etaDays,
+  });
+  order.set('shipment', {
+    carrier: booked.carrier,
+    trackingId: booked.trackingId,
+    status: 'booked',
+    expectedAt: booked.expectedAt,
+    attempts: 0,
+    otp: String(crypto.randomInt(1000, 10000)),
+    events: [{ status: 'booked', at: new Date(), note: 'Shipment booked with the carrier' }],
+  });
+  const userId = String(order.userId);
+  await addStaffMessageForUser(
+    userId,
+    `Delivery update — order ${order.orderNo}: shipped! Track it live on your order page (tracking ${booked.trackingId}) — arriving by ${fmtDay(booked.expectedAt)}. Share the delivery OTP shown there with the agent at handover.`,
+  );
+  void notifyUserEmail(
+    userId,
+    `Your order ${order.orderNo} has shipped`,
+    `Hi,\n\nGood news — your order ${order.orderNo} is on its way (tracking ${booked.trackingId}) and should arrive by ${fmtDay(booked.expectedAt)}.\n\nTrack it live and find your delivery OTP here: /order/${String(order._id)}\n\n— Mobile Planet`,
+  );
+}
+
+/** Forward-only movement; 'failed' sits outside the ranking and loops back
+ *  into a re-attempt (failed → out_for_delivery → delivered). */
+const SHIPMENT_RANK: Record<Exclude<ShipmentStatus, 'failed'>, number> = {
+  booked: 0,
+  picked_up: 1,
+  in_transit: 2,
+  out_for_delivery: 3,
+  delivered: 4,
+};
+
+/** Ops (or, later, a carrier webhook): move the shipment through its
+ *  milestones. Handover requires the customer's delivery OTP — the proof the
+ *  right person received the box (and, for COD, paid for it). */
+export async function updateShipment(
+  id: string,
+  input: ShipmentUpdate,
+  staffId?: string,
+): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const s = order.shipment;
+  if (!s) throw new ApiError(409, 'NO_SHIPMENT', 'This order has no booked shipment');
+  if (s.status === 'delivered') {
+    throw new ApiError(409, 'SHIPMENT_DELIVERED', 'This shipment is already delivered');
+  }
+  if (order.status === 'cancelled') {
+    throw new ApiError(409, 'ORDER_CANCELLED', 'Cancelled orders cannot be delivered');
+  }
+
+  const to: ShipmentStatus = input.status ?? (s.status as ShipmentStatus);
+  if (input.status && input.status !== 'failed' && s.status !== 'failed') {
+    const fromRank = SHIPMENT_RANK[s.status as Exclude<ShipmentStatus, 'failed'>];
+    if (SHIPMENT_RANK[input.status] < fromRank) {
+      throw new ApiError(
+        409,
+        'INVALID_TRANSITION',
+        `Cannot move the shipment from ${s.status} back to ${input.status}`,
+      );
+    }
+  }
+  if (to === 'delivered' && input.otp !== s.otp) {
+    throw new ApiError(
+      409,
+      'BAD_DELIVERY_OTP',
+      'The delivery OTP does not match — ask the customer for the code on their order page',
+    );
+  }
+
+  if (input.agentName) s.agentName = input.agentName;
+  if (input.agentPhone) s.agentPhone = input.agentPhone;
+  if (input.location) s.lastLocation = input.location;
+  if (input.expectedAt) s.expectedAt = new Date(input.expectedAt);
+  s.status = to;
+  if (to === 'failed') s.attempts = (s.attempts ?? 0) + 1;
+  s.events.push({
+    status: to,
+    at: new Date(),
+    ...(input.location ? { location: input.location } : {}),
+    ...(input.note ? { note: input.note } : {}),
+  });
+  if (to === 'delivered') {
+    s.deliveredAt = new Date();
+    settleDelivered(order);
+  }
+  await order.save();
+
+  // Customer nudges on the milestones that matter.
+  const userId = String(order.userId);
+  if (input.status === 'out_for_delivery') {
+    await addStaffMessageForUser(
+      userId,
+      `Delivery update — order ${order.orderNo}: ${s.agentName ?? 'our delivery agent'}${s.agentPhone ? ` (${s.agentPhone})` : ''} is out for delivery${s.lastLocation ? ` near ${s.lastLocation}` : ''}. Please keep your delivery OTP handy${order.paymentMethod === 'cod' && order.paymentStatus === 'pending' ? ` and the COD amount of ₹${Math.round(order.totals.total / 100)} ready` : ''}.`,
+      staffId,
+    );
+  } else if (input.status === 'delivered') {
+    await addStaffMessageForUser(
+      userId,
+      `Delivery update — order ${order.orderNo}: delivered. Thanks for shopping with Mobile Planet — your GST invoice is on the order page.`,
+      staffId,
+    );
+    void notifyUserEmail(
+      userId,
+      `Order ${order.orderNo} delivered`,
+      `Hi,\n\nYour order ${order.orderNo} was delivered${s.agentName ? ` by ${s.agentName}` : ''} today. Your GST invoice is available on the order page: /order/${String(order._id)}\n\n— Mobile Planet`,
+    );
+  } else if (input.status === 'failed') {
+    await addStaffMessageForUser(
+      userId,
+      `Delivery update — order ${order.orderNo}: the delivery attempt did not go through${input.note ? ` (${input.note})` : ''}. We will re-attempt on the next working day — no action needed from you.`,
+      staffId,
+    );
+  }
+  return toOrderDto(order, { admin: true });
+}
+
 export async function adminUpdateStatus(id: string, status: OrderStatus): Promise<OrderDto> {
   const order = await adminFindOrder(id);
   // Guard: no changes once cancelled; forbid moving backwards through fulfilment.
@@ -644,6 +838,19 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
     order.paymentStatus = 'paid';
     order.paidAt = new Date();
   }
+  // Shipping a delivery order books the forward shipment (tracking + EDD + OTP).
+  if (status === 'shipped') await bookShipment(order);
+  // Ops marking delivered from the dropdown is the no-OTP escape hatch — keep
+  // the shipment trail consistent with the order status.
+  if (status === 'delivered' && order.shipment && order.shipment.status !== 'delivered') {
+    order.shipment.status = 'delivered';
+    order.shipment.deliveredAt = new Date();
+    order.shipment.events.push({
+      status: 'delivered',
+      at: new Date(),
+      note: 'Marked delivered by ops',
+    });
+  }
   // Cancelling a paid order refunds the balance automatically — money must
   // never strand on a cancelled order. (initiateRefund saves the doc.)
   if (status === 'cancelled' && order.paymentStatus === 'paid' && order.refundStatus !== 'full') {
@@ -656,7 +863,7 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
   } else {
     await order.save();
   }
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
 /** Mark a COD order as paid once cash is collected. Online orders are settled by
@@ -678,7 +885,7 @@ export async function adminMarkPaid(id: string): Promise<OrderDto> {
     `Payment received — order ${order.orderNo}`,
     `Hi,\n\nWe've received your Cash-on-Delivery payment of ₹${rupees} for order ${order.orderNo}.\n\nThank you for shopping with Mobile Planet.\n\nView your order: /order/${String(order._id)}\n\n— Mobile Planet`,
   );
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
 /* Refund timelines shown to the customer as "expected by". */
@@ -782,7 +989,7 @@ export async function refundOrder(id: string, input: RefundInput): Promise<Order
     `Refund initiated — order ${order.orderNo}`,
     `Hi,\n\nA refund of ₹${Math.round(record.amount / 100)} has been initiated for order ${order.orderNo}${input.reason ? ` (${input.reason})` : ''}.\n\n${eta}\n\nTrack it here: /order/${String(order._id)}\n\n— Mobile Planet`,
   );
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
 function findRefundRecord(order: OrderDoc, refundId: string) {
@@ -809,20 +1016,17 @@ export async function completeManualRefund(orderId: string, refundId: string): P
     `Refund completed — order ${order.orderNo}`,
     `Hi,\n\nYour refund of ₹${Math.round(rec.amount / 100)} for order ${order.orderNo} has been paid out. It may take a little time to reflect with your bank.\n\n— Mobile Planet`,
   );
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
-/** Ops: ask Razorpay where a refund stands ("Check status") and mirror the
- *  answer. A gateway-reported failure rolls the refunded amount back so the
- *  refund can be retried. */
-export async function syncRefundStatus(orderId: string, refundId: string): Promise<OrderDto> {
-  const order = await adminFindOrder(orderId);
-  const rec = findRefundRecord(order, refundId);
-  if (rec.gateway !== 'razorpay' && rec.gateway !== 'razorpayx') {
-    throw new ApiError(409, 'NOT_GATEWAY_REFUND', 'Only gateway refunds can be checked with Razorpay');
-  }
-  if (rec.status === 'completed' || rec.status === 'failed') return toOrderDto(order);
-
+/** Mirror one in-flight gateway refund/payout against Razorpay. Mutates the
+ *  order (no save) and returns whether anything changed. A gateway-reported
+ *  failure rolls the refunded amount back so the refund can be retried. */
+async function syncGatewayRefundRecord(
+  order: OrderDoc,
+  rec: ReturnType<typeof findRefundRecord>,
+): Promise<boolean> {
+  if (rec.status === 'completed' || rec.status === 'failed') return false;
   // Payout terminal states beyond 'failed': money bounced back or never left.
   const remote =
     rec.gateway === 'razorpay' ? await fetchRefund(rec.refundId) : await fetchPayout(rec.refundId);
@@ -832,7 +1036,6 @@ export async function syncRefundStatus(orderId: string, refundId: string): Promi
   if (remote.status === 'processed') {
     rec.status = 'completed';
     rec.completedAt = new Date();
-    await order.save();
     const where =
       rec.gateway === 'razorpayx' ? 'in your UPI/bank account' : 'on your original payment method';
     void notifyUserEmail(
@@ -840,7 +1043,9 @@ export async function syncRefundStatus(orderId: string, refundId: string): Promi
       `Refund completed — order ${order.orderNo}`,
       `Hi,\n\nYour refund of ₹${Math.round(rec.amount / 100)} for order ${order.orderNo} has been processed and should now reflect ${where}.\n\n— Mobile Planet`,
     );
-  } else if (remoteFailed) {
+    return true;
+  }
+  if (remoteFailed) {
     rec.status = 'failed';
     rec.failReason = 'The payment gateway reported this refund as failed';
     const totalRefunded = Math.max(0, (order.refundAmount ?? 0) - rec.amount);
@@ -850,10 +1055,42 @@ export async function syncRefundStatus(orderId: string, refundId: string): Promi
     if (order.paymentStatus === 'refunded' && order.refundStatus !== 'full') {
       order.paymentStatus = 'paid';
     }
-    await order.save();
+    return true;
   }
   // Gateway 'pending' → still processing; nothing changes.
-  return toOrderDto(order);
+  return false;
+}
+
+/** Ops: ask Razorpay where a refund stands ("Check status") and mirror the
+ *  answer. */
+export async function syncRefundStatus(orderId: string, refundId: string): Promise<OrderDto> {
+  const order = await adminFindOrder(orderId);
+  const rec = findRefundRecord(order, refundId);
+  if (rec.gateway !== 'razorpay' && rec.gateway !== 'razorpayx') {
+    throw new ApiError(409, 'NOT_GATEWAY_REFUND', 'Only gateway refunds can be checked with Razorpay');
+  }
+  if (await syncGatewayRefundRecord(order, rec)) await order.save();
+  return toOrderDto(order, { admin: true });
+}
+
+/** Amazon-style self-progressing refunds: every customer view of the order
+ *  quietly reconciles in-flight gateway refunds in the background, so the
+ *  tracker completes on its own instead of waiting for ops to click
+ *  "Check status". Fire-and-forget — the current response is never delayed. */
+export function sweepRefundsInBackground(order: OrderDoc): void {
+  const inFlight = order.refunds.filter(
+    (r) => (r.gateway === 'razorpay' || r.gateway === 'razorpayx') && r.status === 'processing',
+  );
+  if (inFlight.length === 0) return;
+  void (async () => {
+    try {
+      let changed = false;
+      for (const rec of inFlight) changed = (await syncGatewayRefundRecord(order, rec)) || changed;
+      if (changed) await order.save();
+    } catch {
+      /* transient gateway trouble — the next view retries */
+    }
+  })();
 }
 
 /** Admin: approve/reject a pending return. Approval only clears the item to
@@ -882,7 +1119,7 @@ export async function decideReturn(
       `Return update — order ${order.orderNo}: request declined${note}.`,
       staffId,
     );
-    return toOrderDto(order);
+    return toOrderDto(order, { admin: true });
   }
 
   rr.status = 'approved';
@@ -931,7 +1168,7 @@ export async function decideReturn(
     `Return update — order ${order.orderNo}: approved${note}. ${how} Your ${what} is issued right after a quick inspection once we receive the device.${payoutNudge}`,
     staffId,
   );
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
 const fmtDay = (d: Date): string =>
@@ -996,7 +1233,7 @@ export async function updateReturnPickup(
       staffId,
     );
   }
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
 /** Ops: the returned item arrived (store drop-off or courier return) and passed
@@ -1026,7 +1263,7 @@ export async function receiveReturn(id: string, staffId?: string): Promise<Order
       `Return update — order ${order.orderNo}: item received and inspected. Your refund of ₹${Math.round(record.amount / 100)} has been initiated — expect it within ${eta}.`,
       staffId,
     );
-    return toOrderDto(order);
+    return toOrderDto(order, { admin: true });
   }
 
   // Exchange ("Return & Buy"): store credit for the amount actually paid,
@@ -1068,7 +1305,7 @@ export async function receiveReturn(id: string, staffId?: string): Promise<Order
     `Return update — order ${order.orderNo}: item received. Your store credit code is ${code} (worth ₹${Math.round(credit / 100)}, valid for 90 days). Apply it as a coupon at checkout on your next phone.`,
     staffId,
   );
-  return toOrderDto(order);
+  return toOrderDto(order, { admin: true });
 }
 
 /** Everything money-back in one queue for the ops console: pending return

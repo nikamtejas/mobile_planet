@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Clock, Download, Landmark, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Clock, Download, Landmark, RotateCcw, Truck } from 'lucide-react';
 import { apiBase, dropoffApi, getToken, orderApi, settingsApi } from '@/lib/client-api';
 import { trackOnce } from '@/lib/analytics';
 import { OrderSummary } from '@/components/checkout/order-summary';
@@ -25,6 +25,112 @@ const inputCls =
 
 const PICKUP_STEPS = ['scheduled', 'agent_assigned', 'out_for_pickup', 'picked_up'] as const;
 const PICKUP_STEP_LABELS = ['Scheduled', 'Agent assigned', 'Out for pickup', 'Picked up'] as const;
+
+const SHIP_STEPS = ['booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'] as const;
+const SHIP_STEP_LABELS = [
+  'Shipped',
+  'Picked up',
+  'In transit',
+  'Out for delivery',
+  'Delivered',
+] as const;
+
+const fmtArrive = (iso: string): string =>
+  new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+
+/** Amazon-style live delivery tracker: milestone strip, the agent on the last
+ *  mile, the handover OTP the customer shares at the door, and the event trail. */
+function DeliveryTracker({ order }: { order: OrderDto }) {
+  const sh = order.shipment;
+  if (!sh) return null;
+  const failed = sh.status === 'failed';
+  const idx = SHIP_STEPS.indexOf(sh.status as (typeof SHIP_STEPS)[number]);
+  const codDue = order.paymentMethod === 'cod' && order.paymentStatus === 'pending';
+  return (
+    <section className="mt-6 rounded-xl border border-border bg-card p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 font-semibold">
+          <Truck className="h-4 w-4" aria-hidden />
+          Delivery <span className="font-mono text-xs font-normal">{sh.trackingId}</span>
+        </h2>
+        {sh.status === 'delivered' && sh.deliveredAt ? (
+          <span className="text-xs font-semibold text-primary">
+            Delivered {fmtArrive(sh.deliveredAt)}
+          </span>
+        ) : sh.expectedAt ? (
+          <span className="text-xs font-semibold text-primary">
+            Arriving by {fmtArrive(sh.expectedAt)}
+          </span>
+        ) : null}
+      </div>
+
+      {failed ? (
+        <p className="mt-3 text-xs text-muted-foreground">
+          The last delivery attempt did not go through (attempt {sh.attempts}). We are
+          re-attempting on the next working day — no action needed from you.
+        </p>
+      ) : (
+        <ol className="mt-3 grid grid-cols-5 gap-1 text-center text-[11px]">
+          {SHIP_STEP_LABELS.map((label, i) => {
+            const done = idx >= 0 && i <= idx;
+            return (
+              <li key={label} className="flex flex-col items-center gap-0.5">
+                <span
+                  className={cn(
+                    'flex h-5 w-5 items-center justify-center rounded-full border text-[9px]',
+                    done
+                      ? 'border-primary bg-primary text-primary-foreground'
+                      : 'border-border text-muted-foreground',
+                  )}
+                >
+                  {i + 1}
+                </span>
+                <span className={done ? 'text-foreground' : 'text-muted-foreground'}>{label}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {(sh.agentName || sh.lastLocation) && (
+        <p className="mt-3 text-xs text-muted-foreground">
+          {sh.agentName && (
+            <>
+              Delivery agent: <span className="font-medium text-foreground">{sh.agentName}</span>
+              {sh.agentPhone ? ` (${sh.agentPhone})` : ''}
+            </>
+          )}
+          {sh.agentName && sh.lastLocation && ' · '}
+          {sh.lastLocation && `last seen near ${sh.lastLocation}`}
+        </p>
+      )}
+
+      {sh.otp && (sh.status === 'out_for_delivery' || failed) && (
+        <div className="mt-3 rounded-md bg-primary/10 px-3 py-2 text-center">
+          <p className="text-xs text-muted-foreground">Share this OTP with the delivery agent</p>
+          <p className="font-mono text-xl font-bold tracking-[0.4em] text-primary">{sh.otp}</p>
+          {codDue && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              Cash on Delivery — please keep {formatInr(order.totals.total)} ready.
+            </p>
+          )}
+        </div>
+      )}
+
+      {sh.events.length > 0 && (
+        <ul className="mt-3 space-y-0.5 border-t border-border pt-2 text-[11px] text-muted-foreground">
+          {[...sh.events].reverse().map((e, i) => (
+            <li key={i}>
+              {fmtShort(e.at)} — {e.status.replace(/_/g, ' ')}
+              {e.location ? ` · ${e.location}` : ''}
+              {e.note ? ` · ${e.note}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 /** Live pickup tracker (Amazon-style): where the pickup stands, who is coming,
  *  roughly where they are, and by when to expect them. */
@@ -799,6 +905,16 @@ export function OrderView({ orderId }: { orderId: string }) {
         </p>
       )}
 
+      {/* Delivery promise until the live shipment tracker takes over. */}
+      {!order.shipment &&
+        order.promisedAt &&
+        !isPickup &&
+        !['delivered', 'cancelled'].includes(order.status) && (
+          <p className="mt-4 text-sm font-semibold text-primary">
+            Arriving by {fmtArrive(order.promisedAt)}
+          </p>
+        )}
+
       {/* Tracking */}
       <ol className="mt-8 grid grid-cols-5 gap-2 text-center text-xs">
         {STEPS.map((s, i) => (
@@ -819,6 +935,8 @@ export function OrderView({ orderId }: { orderId: string }) {
           </li>
         ))}
       </ol>
+
+      <DeliveryTracker order={order} />
 
       <div className="mt-8 grid gap-6 md:grid-cols-[1fr_320px]">
         <div className="space-y-4">

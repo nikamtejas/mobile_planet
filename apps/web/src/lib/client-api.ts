@@ -45,6 +45,7 @@ import type {
   ReviewEligibilityDto,
   ReviewInput,
   ServiceabilityDto,
+  ShipmentUpdate,
   StaffSignup,
   StoreInput,
   StoreLocationDto,
@@ -439,6 +440,9 @@ export const ordersAdminApi = {
   /** Move a booked return pickup through its milestones / update agent details. */
   updateReturnPickup: (id: string, body: ReturnPickupUpdate) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/return/pickup`, { method: 'PATCH', body }),
+  /** Move the forward shipment through its milestones (delivered needs the customer's OTP). */
+  updateShipment: (id: string, body: ShipmentUpdate) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/shipment`, { method: 'PATCH', body }),
   /** Refunds/returns work queue with stage filter + summary tiles. */
   listRefunds: (params: { page?: number; stage?: string; q?: string } = {}) =>
     req<AdminRefundListDto>(`/api/admin/orders/refunds${qs(params)}`),

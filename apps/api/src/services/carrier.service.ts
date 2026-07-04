@@ -35,9 +35,24 @@ export interface ScheduledPickup {
   expectedAt: Date;
 }
 
+export interface DeliveryBooking {
+  orderNo: string;
+  address: PickupAddress;
+  /** Serviceability ETA for the destination pincode, in days. */
+  etaDays: number;
+}
+
+export interface BookedDelivery {
+  carrier: CarrierCode;
+  trackingId: string;
+  /** Estimated delivery date. */
+  expectedAt: Date;
+}
+
 export interface CarrierAdapter {
   readonly code: CarrierCode;
   schedulePickup(booking: PickupBooking): Promise<ScheduledPickup>;
+  bookDelivery(booking: DeliveryBooking): Promise<BookedDelivery>;
 }
 
 /** Our field team books next-day-plus-one pickups. */
@@ -50,6 +65,13 @@ const internalCarrier: CarrierAdapter = {
       carrier: 'internal',
       trackingId: `PU-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
       expectedAt: new Date(Date.now() + INTERNAL_PICKUP_DAYS * 24 * 60 * 60 * 1000),
+    };
+  },
+  async bookDelivery(booking): Promise<BookedDelivery> {
+    return {
+      carrier: 'internal',
+      trackingId: `SH-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+      expectedAt: new Date(Date.now() + Math.max(1, booking.etaDays) * 24 * 60 * 60 * 1000),
     };
   },
 };
@@ -70,6 +92,13 @@ const dhlCarrier: CarrierAdapter = {
       501,
       'CARRIER_NOT_CONFIGURED',
       'DHL pickups are not configured yet — bookings run on the internal field team for now',
+    );
+  },
+  async bookDelivery(): Promise<BookedDelivery> {
+    throw new ApiError(
+      501,
+      'CARRIER_NOT_CONFIGURED',
+      'DHL deliveries are not configured yet — shipments run on the internal field team for now',
     );
   },
 };

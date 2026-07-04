@@ -7,6 +7,7 @@ import {
   refundInputSchema,
   returnDecisionSchema,
   returnPickupUpdateSchema,
+  shipmentUpdateSchema,
 } from '@mobile-planet/types';
 import type {
   AdminOrderQuery,
@@ -15,6 +16,7 @@ import type {
   RefundInput,
   ReturnDecision,
   ReturnPickupUpdate,
+  ShipmentUpdate,
 } from '@mobile-planet/types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { validateBody, validateQuery } from '../middleware/validate';
@@ -32,6 +34,7 @@ import {
   refundOrder,
   syncRefundStatus,
   updateReturnPickup,
+  updateShipment,
 } from '../services/order.service';
 import { OrderModel } from '../models/order.model';
 import { writeAudit } from '../services/audit.service';
@@ -170,6 +173,32 @@ ordersAdminRouter.patch(
       await writeAudit({
         actorId: actorId(res),
         action: 'order.return_pickup',
+        target: dto.orderNo,
+        meta: {
+          ...(body.status ? { status: body.status } : {}),
+          ...(body.agentName ? { agent: body.agentName } : {}),
+          ...(body.location ? { location: body.location } : {}),
+        },
+      });
+      res.json({ data: dto });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Move the forward shipment through its milestones (agent assigned, in
+// transit, out for delivery, OTP-verified delivered, failed attempt). Audited.
+ordersAdminRouter.patch(
+  '/:id/shipment',
+  validateBody(shipmentUpdateSchema),
+  async (req, res, next) => {
+    try {
+      const body = res.locals.validatedBody as ShipmentUpdate;
+      const dto = await updateShipment(req.params.id as string, body, actorId(res));
+      await writeAudit({
+        actorId: actorId(res),
+        action: 'order.shipment',
         target: dto.orderNo,
         meta: {
           ...(body.status ? { status: body.status } : {}),

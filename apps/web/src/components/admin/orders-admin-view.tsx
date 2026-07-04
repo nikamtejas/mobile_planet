@@ -9,7 +9,13 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { OrderDto, OrderStatus, PaginationMeta } from '@mobile-planet/types';
+import type {
+  OrderDto,
+  OrderStatus,
+  PaginationMeta,
+  ShipmentDto,
+  ShipmentUpdate,
+} from '@mobile-planet/types';
 
 const inputCls =
   'h-9 rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -31,6 +37,170 @@ async function openInvoice(id: string) {
   }
   const blob = await res.blob();
   window.open(URL.createObjectURL(blob), '_blank', 'noopener');
+}
+
+const SHIPMENT_BADGE: Record<ShipmentDto['status'], 'accent' | 'primary' | 'success' | 'destructive'> = {
+  booked: 'accent',
+  picked_up: 'primary',
+  in_transit: 'primary',
+  out_for_delivery: 'primary',
+  delivered: 'success',
+  failed: 'destructive',
+};
+
+const shipLabel = (s: ShipmentDto['status']): string => s.replace(/_/g, ' ');
+
+const fmtShipDate = (iso?: string): string | null =>
+  iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : null;
+
+/** Ops controls for the forward shipment: assign the delivery agent, move it
+ *  through pickup/transit/out-for-delivery with a live location, and close it
+ *  with the customer's handover OTP (or log a failed attempt). */
+function ShipmentAdminPanel({ order, onChanged }: { order: OrderDto; onChanged: () => void }) {
+  const sh = order.shipment;
+  const [agentName, setAgentName] = useState(sh?.agentName ?? '');
+  const [agentPhone, setAgentPhone] = useState(sh?.agentPhone ?? '');
+  const [location, setLocation] = useState('');
+  const [otp, setOtp] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!sh) return null;
+
+  const active = sh.status !== 'delivered' && order.status !== 'cancelled';
+
+  const update = async (body: ShipmentUpdate) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await ordersAdminApi.updateShipment(order.id, body);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="rounded-lg border border-border p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="font-semibold uppercase text-muted-foreground">Delivery</span>
+        <span className="font-mono text-muted-foreground">{sh.trackingId}</span>
+        <Badge variant={SHIPMENT_BADGE[sh.status]}>{shipLabel(sh.status)}</Badge>
+        <span className="text-muted-foreground">via {sh.carrier}</span>
+        {sh.expectedAt && sh.status !== 'delivered' && (
+          <span className="text-muted-foreground">arriving {fmtShipDate(sh.expectedAt)}</span>
+        )}
+        {sh.deliveredAt && (
+          <span className="text-muted-foreground">delivered {fmtShipDate(sh.deliveredAt)}</span>
+        )}
+        {sh.attempts > 0 && (
+          <span className="text-destructive">{sh.attempts} failed attempt{sh.attempts > 1 ? 's' : ''}</span>
+        )}
+      </div>
+      {(sh.agentName || sh.lastLocation) && (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {sh.agentName && (
+            <>
+              Agent: <span className="font-medium text-foreground">{sh.agentName}</span>
+              {sh.agentPhone ? ` (${sh.agentPhone})` : ''}
+            </>
+          )}
+          {sh.agentName && sh.lastLocation && ' · '}
+          {sh.lastLocation && `last seen near ${sh.lastLocation}`}
+        </p>
+      )}
+
+      {active && (
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className={cn(inputCls, 'w-36')}
+              placeholder="Agent name"
+              value={agentName}
+              onChange={(e) => setAgentName(e.target.value)}
+            />
+            <input
+              className={cn(inputCls, 'w-36')}
+              placeholder="Agent mobile"
+              inputMode="tel"
+              value={agentPhone}
+              onChange={(e) => setAgentPhone(e.target.value.replace(/[^\d+]/g, ''))}
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy || !agentName.trim()}
+              onClick={() =>
+                void update({
+                  agentName: agentName.trim(),
+                  ...(agentPhone.trim() ? { agentPhone: agentPhone.trim() } : {}),
+                })
+              }
+            >
+              Assign agent
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className={cn(inputCls, 'w-44')}
+              placeholder="Current location (hub/area)"
+              value={location}
+              onChange={(e) => setLocation(e.target.value)}
+            />
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void update({ status: 'picked_up', ...(location.trim() ? { location: location.trim() } : {}) })}>
+              Picked up
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void update({ status: 'in_transit', ...(location.trim() ? { location: location.trim() } : {}) })}>
+              In transit
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void update({ status: 'out_for_delivery', ...(location.trim() ? { location: location.trim() } : {}) })}>
+              Out for delivery
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              className={cn(inputCls, 'w-28')}
+              placeholder="Customer OTP"
+              inputMode="numeric"
+              maxLength={4}
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+            />
+            <Button type="button" size="sm" disabled={busy || otp.length !== 4} onClick={() => void update({ status: 'delivered', otp })}>
+              Delivered · verify OTP
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void update({ status: 'failed', note: 'Attempt unsuccessful' })}
+            >
+              Attempt failed
+            </Button>
+            <span className="text-xs text-muted-foreground">
+              The customer reads the OTP from their order page at handover.
+            </span>
+          </div>
+        </div>
+      )}
+
+      {sh.events.length > 0 && (
+        <ul className="mt-2 space-y-0.5 border-t border-border pt-2 text-[11px] text-muted-foreground">
+          {[...sh.events].reverse().map((e, i) => (
+            <li key={i}>
+              {fmtShipDate(e.at)} — {shipLabel(e.status)}
+              {e.location ? ` · ${e.location}` : ''}
+              {e.note ? ` · ${e.note}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      {err && <p className="mt-1 text-xs text-destructive">{err}</p>}
+    </div>
+  );
 }
 
 function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void }) {
@@ -170,6 +340,7 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
             </button>
           </div>
 
+          <ShipmentAdminPanel order={order} onChanged={onChanged} />
           <ReturnAdminPanel order={order} onChanged={onChanged} />
           <RefundRecords order={order} onChanged={onChanged} />
 

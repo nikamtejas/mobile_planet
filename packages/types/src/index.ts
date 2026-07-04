@@ -781,6 +781,61 @@ export const returnPickupUpdateSchema = z.object({
 });
 export type ReturnPickupUpdate = z.infer<typeof returnPickupUpdateSchema>;
 
+/* ---- Forward shipment: the order travelling to the customer ---- */
+
+/** Delivery milestones, Amazon-style: booked with the carrier → picked up from
+ *  the warehouse → moving between hubs → agent en route → handed over (OTP
+ *  verified), with a failed-attempt branch that loops back to a re-attempt. */
+export const shipmentStatusSchema = z.enum([
+  'booked',
+  'picked_up',
+  'in_transit',
+  'out_for_delivery',
+  'delivered',
+  'failed',
+]);
+export type ShipmentStatus = z.infer<typeof shipmentStatusSchema>;
+
+export interface ShipmentEventDto {
+  status: ShipmentStatus;
+  at: string;
+  location?: string;
+  note?: string;
+}
+
+export interface ShipmentDto {
+  carrier: CarrierCode;
+  trackingId: string;
+  status: ShipmentStatus;
+  /** Delivery agent on the last mile. */
+  agentName?: string;
+  agentPhone?: string;
+  /** Last reported location ("Bhiwandi sort centre"). */
+  lastLocation?: string;
+  /** Estimated delivery date shown as "Arriving by". */
+  expectedAt?: string;
+  deliveredAt?: string;
+  /** Failed delivery attempts so far. */
+  attempts: number;
+  /** Handover code — present only in the customer's own view, never in
+   *  admin responses (the agent must get it from the customer). */
+  otp?: string;
+  events: ShipmentEventDto[];
+}
+
+/** Ops/carrier-webhook updates to a booked shipment. Marking it delivered
+ *  requires the customer's OTP. */
+export const shipmentUpdateSchema = z.object({
+  status: shipmentStatusSchema.optional(),
+  agentName: z.string().trim().min(1).max(80).optional(),
+  agentPhone: indianMobileSchema.optional(),
+  location: z.string().trim().min(1).max(120).optional(),
+  expectedAt: z.string().datetime().optional(),
+  note: z.string().trim().max(300).optional(),
+  otp: z.string().trim().regex(/^\d{4}$/, 'The delivery OTP is 4 digits').optional(),
+});
+export type ShipmentUpdate = z.infer<typeof shipmentUpdateSchema>;
+
 /** A customer-initiated return: money back, or "Return & Buy" store credit.
  *  Flow: requested → approved (item travels back via pickup/drop-off) →
  *  received (inspection passed; refund/credit issued) — or rejected. */
@@ -816,6 +871,10 @@ export interface OrderDto {
   invoiceUrl?: string;
   razorpay?: RazorpayHandoff;
   createdAt: string;
+  /** Delivery promise made at checkout ("Arriving by …"), delivery mode only. */
+  promisedAt?: string;
+  /** Forward shipment — booked when the order ships. */
+  shipment?: ShipmentDto;
   refund?: OrderRefundDto;
   /** Individual tracked refunds (the aggregate lives in `refund`). */
   refunds?: RefundRecordDto[];

@@ -26,9 +26,31 @@ const STATUS_BADGE: Record<RefundRecordDto['status'], BadgeProps['variant']> = {
 
 const GATEWAY_LABEL: Record<RefundRecordDto['gateway'], string> = {
   razorpay: 'Razorpay → original payment method',
+  razorpayx: 'Razorpay payout → customer UPI/bank',
   manual: 'manual bank/UPI payout (COD)',
   store_credit: 'store-credit coupon',
 };
+
+/** The customer's UPI/bank payout details (full account number — ops needs it
+ *  for the manual fallback when RazorpayX isn't doing the transfer). */
+function PayoutDestination({ order }: { order: OrderDto }) {
+  const d = order.refundDestination;
+  if (!d) return null;
+  return (
+    <p className="mt-1 text-xs text-muted-foreground">
+      Payout to:{' '}
+      {d.mode === 'upi' ? (
+        <span className="font-mono font-medium text-foreground">{d.upiId}</span>
+      ) : (
+        <>
+          <span className="font-medium text-foreground">{d.accountHolder}</span> ·{' '}
+          <span className="font-mono">A/c {d.accountNumber}</span> ·{' '}
+          <span className="font-mono">IFSC {d.ifsc}</span>
+        </>
+      )}
+    </p>
+  );
+}
 
 const fmtDate = (iso?: string): string | null =>
   iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : null;
@@ -71,17 +93,18 @@ export function RefundRecords({ order, onChanged }: { order: OrderDto; onChanged
               {r.completedAt ? ` · completed ${fmtDate(r.completedAt)}` : ''}
             </span>
             <span className="font-mono text-[11px] text-muted-foreground">{r.refundId}</span>
-            {r.gateway === 'razorpay' && r.status === 'processing' && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={busyId === r.refundId}
-                onClick={() => void run(r.refundId, 'sync')}
-              >
-                Check status
-              </Button>
-            )}
+            {(r.gateway === 'razorpay' || r.gateway === 'razorpayx') &&
+              r.status === 'processing' && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busyId === r.refundId}
+                  onClick={() => void run(r.refundId, 'sync')}
+                >
+                  Check status
+                </Button>
+              )}
             {r.gateway === 'manual' && (r.status === 'initiated' || r.status === 'processing') && (
               <Button
                 type="button"
@@ -96,6 +119,14 @@ export function RefundRecords({ order, onChanged }: { order: OrderDto; onChanged
           </li>
         ))}
       </ul>
+      {order.refunds.some((r) => r.gateway === 'manual' || r.gateway === 'razorpayx') &&
+        (order.refundDestination ? (
+          <PayoutDestination order={order} />
+        ) : (
+          <p className="mt-1 text-xs text-muted-foreground">
+            Awaiting the customer&apos;s UPI/bank details (asked for on their order page).
+          </p>
+        ))}
       {err && <p className="mt-2 text-xs text-destructive">{err}</p>}
     </div>
   );
@@ -318,6 +349,16 @@ export function ReturnAdminPanel({ order, onChanged }: { order: OrderDto; onChan
           · requested {new Date(rr.requestedAt).toLocaleDateString('en-IN')}
         </span>
       </p>
+      {rr.type === 'refund' &&
+        order.paymentMethod === 'cod' &&
+        (rr.status === 'requested' || rr.status === 'approved') &&
+        (order.refundDestination ? (
+          <PayoutDestination order={order} />
+        ) : (
+          <p className="mt-1 text-xs text-muted-foreground">
+            COD refund — the customer hasn&apos;t added UPI/bank payout details yet.
+          </p>
+        ))}
 
       {rr.status === 'requested' && (
         <div className="mt-2 flex gap-2">

@@ -77,6 +77,9 @@ const envSchema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  // RazorpayX virtual account the COD refund payouts are debited from.
+  // Without it, payouts run in offline/test mode (like the other Razorpay flows).
+  RAZORPAYX_ACCOUNT_NUMBER: z.string().optional(),
 
   // Company identity (printed on invoices). Override with the real values.
   STORE_LEGAL_NAME: z.string().default('Mobile Planet'),

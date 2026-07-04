@@ -35,6 +35,7 @@ import type {
   ProductCardDto,
   ProductDetailDto,
   ProductInput,
+  RefundDestinationInput,
   Role,
   ReviewDto,
   ReturnDecision,
@@ -240,6 +241,9 @@ export const orderApi = {
   list: () => req<{ data: OrderDto[] }>('/api/orders'),
   requestReturn: (id: string, body: ReturnRequestInput) =>
     req<{ data: OrderDto }>(`/api/orders/${id}/return`, { method: 'POST', body }),
+  /** COD refunds: where the money should be paid out (UPI ID or bank account). */
+  submitRefundDestination: (id: string, body: RefundDestinationInput) =>
+    req<{ data: OrderDto }>(`/api/orders/${id}/refund-destination`, { method: 'POST', body }),
 };
 
 export const paymentApi = {

@@ -1,7 +1,15 @@
 import fs from 'node:fs';
 import { Router } from 'express';
-import { createOrderSchema, returnRequestInputSchema } from '@mobile-planet/types';
-import type { CreateOrderInput, ReturnRequestInput } from '@mobile-planet/types';
+import {
+  createOrderSchema,
+  refundDestinationInputSchema,
+  returnRequestInputSchema,
+} from '@mobile-planet/types';
+import type {
+  CreateOrderInput,
+  RefundDestinationInput,
+  ReturnRequestInput,
+} from '@mobile-planet/types';
 import { requireAuth } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { ApiError } from '../utils/errors';
@@ -11,6 +19,7 @@ import {
   getOrder,
   listOrders,
   requestReturn,
+  submitRefundDestination,
   toOrderDto,
 } from '../services/order.service';
 
@@ -58,6 +67,21 @@ orderRouter.post('/:id/return', validateBody(returnRequestInputSchema), async (r
     next(err);
   }
 });
+
+// Where a COD refund should be paid out (UPI ID or bank account) — the payout
+// then goes through Razorpay when the refund is initiated.
+orderRouter.post(
+  '/:id/refund-destination',
+  validateBody(refundDestinationInputSchema),
+  async (req, res, next) => {
+    try {
+      const body = res.locals.validatedBody as RefundDestinationInput;
+      res.json({ data: await submitRefundDestination(uid(res), req.params.id as string, body) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 orderRouter.get('/:id/invoice', async (req, res, next) => {
   try {

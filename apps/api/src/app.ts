@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -40,6 +41,9 @@ export function createApp() {
 
   app.disable('x-powered-by');
   app.use(helmet());
+  // Gzip JSON responses — the browser consumes this API directly (typeahead,
+  // cart, reviews, admin), where catalog payloads compress ~5-10×.
+  app.use(compression());
   app.use(
     cors({
       // Allow the configured origins; also allow same-origin/no-origin requests

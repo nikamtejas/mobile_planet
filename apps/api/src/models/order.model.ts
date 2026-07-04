@@ -124,13 +124,31 @@ const returnRequestSchema = new Schema(
   { _id: false },
 );
 
+/** Customer-provided payout destination for COD refunds: a UPI ID, or a bank
+ *  account (holder name + account number + IFSC). */
+const refundDestinationSchema = new Schema(
+  {
+    mode: { type: String, enum: ['upi', 'bank'], required: true },
+    upiId: { type: String },
+    accountHolder: { type: String },
+    accountNumber: { type: String },
+    ifsc: { type: String },
+    submittedAt: { type: Date, default: Date.now },
+  },
+  { _id: false },
+);
+
 /** One tracked refund. Manual (COD) payouts stay 'initiated' until ops confirms
- *  the transfer; Razorpay refunds are 'processing' until the gateway reports
- *  processed. Amounts in paise. */
+ *  the transfer; Razorpay refunds and RazorpayX payouts are 'processing' until
+ *  the gateway reports processed. Amounts in paise. */
 const refundRecordSchema = new Schema(
   {
     refundId: { type: String, required: true },
-    gateway: { type: String, enum: ['razorpay', 'manual', 'store_credit'], required: true },
+    gateway: {
+      type: String,
+      enum: ['razorpay', 'razorpayx', 'manual', 'store_credit'],
+      required: true,
+    },
     amount: { type: Number, required: true },
     status: {
       type: String,
@@ -182,6 +200,9 @@ const orderSchema = new Schema(
 
     // Individual tracked refunds (an order can accumulate several partials).
     refunds: { type: [refundRecordSchema], default: [] },
+
+    // COD refunds: where the customer wants the money paid out.
+    refundDestination: { type: refundDestinationSchema },
 
     returnRequest: { type: returnRequestSchema },
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { CheckCircle2, Clock, Download, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Clock, Download, Landmark, RotateCcw } from 'lucide-react';
 import { apiBase, dropoffApi, getToken, orderApi, settingsApi } from '@/lib/client-api';
 import { trackOnce } from '@/lib/analytics';
 import { OrderSummary } from '@/components/checkout/order-summary';
@@ -401,9 +401,217 @@ function ReturnPanel({ order, onUpdated }: { order: OrderDto; onUpdated: (o: Ord
 
 const GATEWAY_NOTE: Record<RefundRecordDto['gateway'], string> = {
   razorpay: 'to your original payment method',
-  manual: 'bank/UPI payout — our team will contact you',
+  razorpayx: 'to your UPI/bank account via Razorpay',
+  manual: 'bank/UPI payout — add your details above',
   store_credit: 'issued as store credit',
 };
+
+/** COD refunds are transferred via Razorpay to a UPI ID or bank account the
+ *  customer provides here — shown once a refund is on its way (return
+ *  requested/approved, or a payout pending) until the money has left. */
+function RefundPayoutPanel({
+  order,
+  onUpdated,
+}: {
+  order: OrderDto;
+  onUpdated: (o: OrderDto) => void;
+}) {
+  const [mode, setMode] = useState<'upi' | 'bank'>('upi');
+  const [upiId, setUpiId] = useState('');
+  const [holder, setHolder] = useState(order.address.name);
+  const [accountNo, setAccountNo] = useState('');
+  const [accountNo2, setAccountNo2] = useState('');
+  const [ifsc, setIfsc] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  if (order.paymentMethod !== 'cod') return null;
+  const rr = order.returnRequest;
+  const refundReturnActive =
+    rr?.type === 'refund' && ['requested', 'approved', 'received'].includes(rr.status);
+  const manualPending =
+    order.refunds?.some(
+      (r) => r.gateway === 'manual' && (r.status === 'initiated' || r.status === 'processing'),
+    ) ?? false;
+  const payoutInFlight =
+    order.refunds?.some(
+      (r) => r.gateway === 'razorpayx' && (r.status === 'processing' || r.status === 'completed'),
+    ) ?? false;
+  const dest = order.refundDestination;
+  if (!refundReturnActive && !manualPending && !dest) return null;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr(null);
+    if (mode === 'bank' && accountNo !== accountNo2) {
+      setErr('Account numbers do not match');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data } = await orderApi.submitRefundDestination(
+        order.id,
+        mode === 'upi'
+          ? { mode: 'upi', upiId: upiId.trim() }
+          : {
+              mode: 'bank',
+              accountHolder: holder.trim(),
+              accountNumber: accountNo.trim(),
+              ifsc: ifsc.trim().toUpperCase(),
+            },
+      );
+      onUpdated(data);
+      setEditing(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save details');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const showForm = editing || (!dest && (refundReturnActive || manualPending));
+
+  return (
+    <section className="rounded-xl border border-border bg-card p-4 text-sm">
+      <h2 className="mb-2 flex items-center gap-2 font-semibold">
+        <Landmark className="h-4 w-4" aria-hidden />
+        Refund payout details
+      </h2>
+
+      {dest && !showForm && (
+        <div>
+          <p className="text-muted-foreground">Your refund will be transferred via Razorpay to:</p>
+          <div className="mt-2 rounded-md bg-primary/10 px-3 py-2">
+            {dest.mode === 'upi' ? (
+              <p className="font-mono font-semibold text-primary">{dest.upiId}</p>
+            ) : (
+              <>
+                <p className="font-semibold text-primary">{dest.accountHolder}</p>
+                <p className="font-mono text-xs text-primary/80">
+                  A/c {dest.accountNumber} · IFSC {dest.ifsc}
+                </p>
+              </>
+            )}
+          </div>
+          {!payoutInFlight && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-3"
+              onClick={() => setEditing(true)}
+            >
+              Change details
+            </Button>
+          )}
+        </div>
+      )}
+
+      {showForm && (
+        <form onSubmit={(e) => void submit(e)} className="space-y-3">
+          <p className="text-muted-foreground">
+            This was a Cash-on-Delivery order, so tell us where to send your refund — we transfer
+            it securely via Razorpay.
+          </p>
+          <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Payout method">
+            {(
+              [
+                { v: 'upi', title: 'UPI', desc: 'Instant to your UPI ID' },
+                { v: 'bank', title: 'Bank account', desc: 'IMPS to your account' },
+              ] as const
+            ).map((o) => (
+              <button
+                key={o.v}
+                type="button"
+                role="radio"
+                aria-checked={mode === o.v}
+                onClick={() => setMode(o.v)}
+                className={cn(
+                  'rounded-lg border p-2.5 text-left',
+                  mode === o.v ? 'border-primary bg-primary/10' : 'border-border',
+                )}
+              >
+                <span className="block font-semibold">{o.title}</span>
+                <span className="block text-xs text-muted-foreground">{o.desc}</span>
+              </button>
+            ))}
+          </div>
+
+          {mode === 'upi' ? (
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium">UPI ID</span>
+              <input
+                className={inputCls}
+                placeholder="name@bank"
+                value={upiId}
+                onChange={(e) => setUpiId(e.target.value)}
+                required
+              />
+            </label>
+          ) : (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium">Account holder name</span>
+                <input
+                  className={inputCls}
+                  value={holder}
+                  onChange={(e) => setHolder(e.target.value)}
+                  required
+                  minLength={3}
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium">Account number</span>
+                <input
+                  className={inputCls}
+                  inputMode="numeric"
+                  placeholder="9–18 digits"
+                  value={accountNo}
+                  onChange={(e) => setAccountNo(e.target.value.replace(/\D/g, ''))}
+                  required
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium">Re-enter account number</span>
+                <input
+                  className={inputCls}
+                  inputMode="numeric"
+                  value={accountNo2}
+                  onChange={(e) => setAccountNo2(e.target.value.replace(/\D/g, ''))}
+                  required
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-xs font-medium">IFSC code</span>
+                <input
+                  className={cn(inputCls, 'uppercase')}
+                  placeholder="HDFC0001234"
+                  value={ifsc}
+                  onChange={(e) => setIfsc(e.target.value.toUpperCase())}
+                  required
+                  maxLength={11}
+                />
+              </label>
+            </>
+          )}
+
+          <div className="flex gap-2">
+            <Button type="submit" size="sm" disabled={busy}>
+              {busy ? 'Saving…' : 'Save payout details'}
+            </Button>
+            {editing && (
+              <Button type="button" size="sm" variant="outline" onClick={() => setEditing(false)}>
+                Cancel
+              </Button>
+            )}
+          </div>
+          {err && <p className="text-destructive">{err}</p>}
+        </form>
+      )}
+    </section>
+  );
+}
 
 const REFUND_STEP_LABELS = ['Initiated', 'Processing', 'Credited'] as const;
 
@@ -692,6 +900,7 @@ export function OrderView({ orderId }: { orderId: string }) {
 
         <div className="space-y-3">
           <OrderSummary totals={order.totals} />
+          <RefundPayoutPanel order={order} onUpdated={setOrder} />
           <RefundTracker order={order} />
           <ReturnPanel order={order} onUpdated={setOrder} />
           {order.invoiceUrl && (

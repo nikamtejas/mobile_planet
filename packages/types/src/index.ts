@@ -663,9 +663,48 @@ export interface OrderRefundDto {
   refundedAt?: string;
 }
 
-/** How the money goes back: gateway reversal, manual bank/UPI payout (COD),
- *  or a store-credit coupon (Return & Buy). */
-export type RefundGateway = 'razorpay' | 'manual' | 'store_credit';
+/** How the money goes back: gateway reversal, a RazorpayX payout to the
+ *  customer's UPI/bank account (COD), a manually-settled payout (COD without
+ *  payout details), or a store-credit coupon (Return & Buy). */
+export type RefundGateway = 'razorpay' | 'razorpayx' | 'manual' | 'store_credit';
+
+/* ---- Refund payout destination (COD refunds) ---- */
+
+/** Where a COD refund is paid out: a UPI ID or a bank account. */
+export type RefundPayoutMode = 'upi' | 'bank';
+
+/** Customer-provided payout destination. `accountNumber` is masked (last 4
+ *  digits) in customer responses; admin/ops responses carry it in full so a
+ *  payout can be made even when RazorpayX is not configured. */
+export interface RefundDestinationDto {
+  mode: RefundPayoutMode;
+  upiId?: string;
+  accountHolder?: string;
+  accountNumber?: string;
+  ifsc?: string;
+  submittedAt: string;
+}
+
+export const refundDestinationInputSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('upi'),
+    upiId: z
+      .string()
+      .trim()
+      .regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{1,}@[a-zA-Z]{2,}$/, 'Enter a valid UPI ID (e.g. name@bank)'),
+  }),
+  z.object({
+    mode: z.literal('bank'),
+    accountHolder: z.string().trim().min(3, 'Enter the account holder name').max(100),
+    accountNumber: z.string().trim().regex(/^\d{9,18}$/, 'Account number must be 9–18 digits'),
+    ifsc: z
+      .string()
+      .trim()
+      .toUpperCase()
+      .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'Enter a valid IFSC code (e.g. HDFC0001234)'),
+  }),
+]);
+export type RefundDestinationInput = z.infer<typeof refundDestinationInputSchema>;
 
 /** Refund lifecycle (Amazon-style): initiated → processing → completed, with a
  *  failed branch. Manual payouts stay 'initiated' until ops confirms the
@@ -780,6 +819,8 @@ export interface OrderDto {
   refund?: OrderRefundDto;
   /** Individual tracked refunds (the aggregate lives in `refund`). */
   refunds?: RefundRecordDto[];
+  /** COD refunds: where the customer wants the money (UPI / bank account). */
+  refundDestination?: RefundDestinationDto;
   returnRequest?: OrderReturnDto;
   /** Populated only on admin listings. */
   customer?: { id: string; name?: string; mobile?: string };

@@ -12,8 +12,10 @@ import type {
   PaymentMethod,
   PaymentStatus,
   RazorpayHandoff,
+  RefundDestinationInput,
   RefundGateway,
   RefundInput,
+  RefundPayoutMode,
   RefundQueueSummaryDto,
   RefundRecordStatus,
   ReturnDecision,
@@ -35,7 +37,14 @@ import { recomputeAggregates } from './catalog.service';
 import { ProductVariantModel } from '../models/product-variant.model';
 import { computeTotals } from './pricing.service';
 import { couponToLike, redeemCoupon, validateCoupon } from './coupon.service';
-import { createRazorpayOrder, fetchRefund, publicKeyId, refundPayment } from './razorpay.service';
+import {
+  createPayout,
+  createRazorpayOrder,
+  fetchPayout,
+  fetchRefund,
+  publicKeyId,
+  refundPayment,
+} from './razorpay.service';
 import { generateInvoice } from './invoice.service';
 import { notifyOrderConfirmed, notifyUserEmail } from './notification.service';
 import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
@@ -309,13 +318,83 @@ export async function requestReturn(
   return toOrderDto(order);
 }
 
+/** Customer: save where a COD refund should be paid out (UPI ID or bank
+ *  account). Allowed while a refund-type return is in flight or a manual/
+ *  RazorpayX payout is still pending — the details are picked up when the
+ *  refund is initiated (return received / order cancelled). */
+export async function submitRefundDestination(
+  userId: string,
+  id: string,
+  input: RefundDestinationInput,
+): Promise<OrderDto> {
+  const order = await OrderModel.findOne({ _id: id, userId });
+  if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'Order not found');
+  if (order.paymentMethod === 'razorpay') {
+    throw new ApiError(
+      409,
+      'REFUND_TO_SOURCE',
+      'Online payments are refunded to your original payment method — no details needed',
+    );
+  }
+  // A payout already left for the old destination — changing it now would lie
+  // to the customer about where the money went.
+  const payoutInFlight = order.refunds.some(
+    (r) => r.gateway === 'razorpayx' && (r.status === 'processing' || r.status === 'completed'),
+  );
+  if (payoutInFlight) {
+    throw new ApiError(
+      409,
+      'PAYOUT_IN_FLIGHT',
+      'A payout is already on its way to the details you submitted earlier — contact support to change it',
+    );
+  }
+  const manualPending = order.refunds.some(
+    (r) => r.gateway === 'manual' && (r.status === 'initiated' || r.status === 'processing'),
+  );
+  const rr = order.returnRequest;
+  const refundReturnActive =
+    rr?.type === 'refund' && ['requested', 'approved', 'received'].includes(rr.status ?? '');
+  if (!manualPending && !refundReturnActive) {
+    throw new ApiError(
+      409,
+      'NO_PAYOUT_PENDING',
+      'This order has no refund awaiting a UPI/bank payout',
+    );
+  }
+
+  order.refundDestination =
+    input.mode === 'upi'
+      ? { mode: 'upi', upiId: input.upiId, submittedAt: new Date() }
+      : {
+          mode: 'bank',
+          accountHolder: input.accountHolder,
+          accountNumber: input.accountNumber,
+          ifsc: input.ifsc,
+          submittedAt: new Date(),
+        };
+  await order.save();
+
+  // Mirror into the support chat (masked) so ops sees the case move.
+  const summary =
+    input.mode === 'upi'
+      ? `UPI ${input.upiId}`
+      : `bank account ••••${input.accountNumber.slice(-4)} (${input.ifsc})`;
+  await addUserMessage(
+    userId,
+    `Refund payout details added for order ${order.orderNo} — ${summary}.`,
+  );
+  return toOrderDto(order);
+}
+
 interface ToDtoExtras {
   razorpay?: RazorpayHandoff;
   customer?: { id: string; name?: string; mobile?: string };
+  /** Admin/ops responses carry the full payout account number; customers get it masked. */
+  admin?: boolean;
 }
 
 export function toOrderDto(order: OrderDoc, extras: ToDtoExtras = {}): OrderDto {
-  const { razorpay, customer } = extras;
+  const { razorpay, customer, admin } = extras;
   const a = order.address;
   const address: AddressDto = {
     id: '',
@@ -398,6 +477,26 @@ export function toOrderDto(order: OrderDoc, extras: ToDtoExtras = {}): OrderDto 
             ...(r.completedAt ? { completedAt: r.completedAt.toISOString() } : {}),
             ...(r.failReason ? { failReason: r.failReason } : {}),
           })),
+        }
+      : {}),
+    ...(order.refundDestination
+      ? {
+          refundDestination: {
+            mode: order.refundDestination.mode as RefundPayoutMode,
+            ...(order.refundDestination.upiId ? { upiId: order.refundDestination.upiId } : {}),
+            ...(order.refundDestination.accountHolder
+              ? { accountHolder: order.refundDestination.accountHolder }
+              : {}),
+            ...(order.refundDestination.accountNumber
+              ? {
+                  accountNumber: admin
+                    ? order.refundDestination.accountNumber
+                    : `••••${order.refundDestination.accountNumber.slice(-4)}`,
+                }
+              : {}),
+            ...(order.refundDestination.ifsc ? { ifsc: order.refundDestination.ifsc } : {}),
+            submittedAt: (order.refundDestination.submittedAt ?? new Date()).toISOString(),
+          },
         }
       : {}),
     ...(order.returnRequest
@@ -487,6 +586,7 @@ export async function adminListOrders(query: AdminOrderQuery): Promise<Paginated
     data: orders.map((o) => {
       const u = byId.get(String(o.userId));
       return toOrderDto(o, {
+        admin: true,
         customer: {
           id: String(o.userId),
           ...(u?.name ? { name: u.name } : {}),
@@ -508,6 +608,7 @@ export async function adminGetOrder(id: string): Promise<OrderDto> {
   const order = await adminFindOrder(id);
   const u = await UserModel.findById(order.userId).select('name mobile').lean();
   return toOrderDto(order, {
+    admin: true,
     customer: {
       id: String(order.userId),
       ...(u?.name ? { name: u.name } : {}),
@@ -550,7 +651,7 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
     void notifyUserEmail(
       String(order.userId),
       `Order ${order.orderNo} cancelled — refund initiated`,
-      `Hi,\n\nYour order ${order.orderNo} was cancelled and a refund of ₹${Math.round(record.amount / 100)} has been initiated.\n\n${record.gateway === 'razorpay' ? 'It will reach your original payment method within 5–7 working days.' : 'Our team will contact you to arrange the bank/UPI payout.'}\n\n— Mobile Planet`,
+      `Hi,\n\nYour order ${order.orderNo} was cancelled and a refund of ₹${Math.round(record.amount / 100)} has been initiated.\n\n${record.gateway === 'razorpay' ? 'It will reach your original payment method within 5–7 working days.' : record.gateway === 'razorpayx' ? 'It is being transferred to your UPI/bank account and should land within 1–2 working days.' : 'Add your UPI ID or bank details on the order page and we will transfer it via Razorpay.'}\n\n— Mobile Planet`,
     );
   } else {
     await order.save();
@@ -583,6 +684,7 @@ export async function adminMarkPaid(id: string): Promise<OrderDto> {
 /* Refund timelines shown to the customer as "expected by". */
 const RAZORPAY_REFUND_DAYS = 7; // gateway credits the source in 5–7 working days
 const MANUAL_REFUND_DAYS = 3; // ops arranges the COD bank/UPI payout
+const PAYOUT_REFUND_DAYS = 2; // RazorpayX UPI/IMPS payouts land within a day or two
 
 interface RefundRecordLike {
   refundId: string;
@@ -611,17 +713,38 @@ async function initiateRefund(order: OrderDoc, input: RefundInput): Promise<Refu
     throw new ApiError(400, 'INVALID_REFUND_AMOUNT', 'Refund amount exceeds refundable balance');
   }
 
-  // Online orders go through Razorpay; COD refunds are settled manually.
-  const gateway: RefundGateway = order.paymentMethod === 'razorpay' ? 'razorpay' : 'manual';
+  // Online orders go through Razorpay; COD refunds pay out to the customer's
+  // UPI/bank account via RazorpayX when they've submitted the details, and
+  // fall back to a manually-settled payout otherwise.
+  const gateway: RefundGateway =
+    order.paymentMethod === 'razorpay'
+      ? 'razorpay'
+      : order.refundDestination
+        ? 'razorpayx'
+        : 'manual';
   let refundId = `manual_${crypto.randomBytes(6).toString('hex')}`;
   if (gateway === 'razorpay') {
     const refund = await refundPayment(order.razorpayPaymentId ?? undefined, amount);
     refundId = refund.id;
+  } else if (gateway === 'razorpayx') {
+    const payout = await createPayout({
+      amountPaise: amount,
+      reference: order.orderNo,
+      customerName: order.refundDestination?.accountHolder ?? order.address.name,
+      customerContact: order.address.phone,
+      destination: order.refundDestination!,
+    });
+    refundId = payout.id;
   }
-  const status: RefundRecordStatus = gateway === 'razorpay' ? 'processing' : 'initiated';
+  const status: RefundRecordStatus = gateway === 'manual' ? 'initiated' : 'processing';
 
   const now = new Date();
-  const days = gateway === 'razorpay' ? RAZORPAY_REFUND_DAYS : MANUAL_REFUND_DAYS;
+  const days =
+    gateway === 'razorpay'
+      ? RAZORPAY_REFUND_DAYS
+      : gateway === 'razorpayx'
+        ? PAYOUT_REFUND_DAYS
+        : MANUAL_REFUND_DAYS;
   order.refunds.push({
     refundId,
     gateway,
@@ -651,7 +774,9 @@ export async function refundOrder(id: string, input: RefundInput): Promise<Order
   const eta =
     record.gateway === 'razorpay'
       ? 'It will reach your original payment method within 5–7 working days.'
-      : 'Our team will contact you to arrange the bank/UPI payout within 2–3 working days.';
+      : record.gateway === 'razorpayx'
+        ? 'It is being transferred to your UPI/bank account and should land within 1–2 working days.'
+        : 'Add your UPI ID or bank details on the order page and we will transfer it via Razorpay.';
   void notifyUserEmail(
     String(order.userId),
     `Refund initiated — order ${order.orderNo}`,
@@ -670,8 +795,8 @@ function findRefundRecord(order: OrderDoc, refundId: string) {
 export async function completeManualRefund(orderId: string, refundId: string): Promise<OrderDto> {
   const order = await adminFindOrder(orderId);
   const rec = findRefundRecord(order, refundId);
-  if (rec.gateway === 'razorpay') {
-    throw new ApiError(409, 'GATEWAY_REFUND', 'Razorpay refunds complete via "Check status", not manually');
+  if (rec.gateway === 'razorpay' || rec.gateway === 'razorpayx') {
+    throw new ApiError(409, 'GATEWAY_REFUND', 'Gateway refunds complete via "Check status", not manually');
   }
   if (rec.status === 'completed') {
     throw new ApiError(409, 'ALREADY_COMPLETED', 'This refund is already completed');
@@ -693,22 +818,29 @@ export async function completeManualRefund(orderId: string, refundId: string): P
 export async function syncRefundStatus(orderId: string, refundId: string): Promise<OrderDto> {
   const order = await adminFindOrder(orderId);
   const rec = findRefundRecord(order, refundId);
-  if (rec.gateway !== 'razorpay') {
-    throw new ApiError(409, 'NOT_GATEWAY_REFUND', 'Only Razorpay refunds can be checked with the gateway');
+  if (rec.gateway !== 'razorpay' && rec.gateway !== 'razorpayx') {
+    throw new ApiError(409, 'NOT_GATEWAY_REFUND', 'Only gateway refunds can be checked with Razorpay');
   }
   if (rec.status === 'completed' || rec.status === 'failed') return toOrderDto(order);
 
-  const remote = await fetchRefund(rec.refundId);
+  // Payout terminal states beyond 'failed': money bounced back or never left.
+  const remote =
+    rec.gateway === 'razorpay' ? await fetchRefund(rec.refundId) : await fetchPayout(rec.refundId);
+  const remoteFailed =
+    remote.status === 'failed' ||
+    (rec.gateway === 'razorpayx' && ['reversed', 'cancelled', 'rejected'].includes(remote.status));
   if (remote.status === 'processed') {
     rec.status = 'completed';
     rec.completedAt = new Date();
     await order.save();
+    const where =
+      rec.gateway === 'razorpayx' ? 'in your UPI/bank account' : 'on your original payment method';
     void notifyUserEmail(
       String(order.userId),
       `Refund completed — order ${order.orderNo}`,
-      `Hi,\n\nYour refund of ₹${Math.round(rec.amount / 100)} for order ${order.orderNo} has been processed and should now reflect on your original payment method.\n\n— Mobile Planet`,
+      `Hi,\n\nYour refund of ₹${Math.round(rec.amount / 100)} for order ${order.orderNo} has been processed and should now reflect ${where}.\n\n— Mobile Planet`,
     );
-  } else if (remote.status === 'failed') {
+  } else if (remoteFailed) {
     rec.status = 'failed';
     rec.failReason = 'The payment gateway reported this refund as failed';
     const totalRefunded = Math.max(0, (order.refundAmount ?? 0) - rec.amount);
@@ -788,9 +920,15 @@ export async function decideReturn(
   await order.save();
 
   const what = rr.type === 'exchange' ? 'store credit' : 'refund';
+  // COD refunds pay out via Razorpay to the customer's UPI/bank — ask for the
+  // details now so the money can leave the moment the device passes inspection.
+  const payoutNudge =
+    rr.type === 'refund' && order.paymentMethod === 'cod' && !order.refundDestination
+      ? ` Please add your UPI ID or bank account details on the order page (/order/${String(order._id)}) so we can transfer your refund.`
+      : '';
   await addStaffMessageForUser(
     userId,
-    `Return update — order ${order.orderNo}: approved${note}. ${how} Your ${what} is issued right after a quick inspection once we receive the device.`,
+    `Return update — order ${order.orderNo}: approved${note}. ${how} Your ${what} is issued right after a quick inspection once we receive the device.${payoutNudge}`,
     staffId,
   );
   return toOrderDto(order);
@@ -880,7 +1018,9 @@ export async function receiveReturn(id: string, staffId?: string): Promise<Order
     const eta =
       record.gateway === 'razorpay'
         ? '5–7 working days to your original payment method'
-        : '2–3 working days once our team confirms your bank/UPI details';
+        : record.gateway === 'razorpayx'
+          ? '1–2 working days to your UPI/bank account'
+          : 'a few days — add your UPI ID or bank details on the order page so we can transfer it';
     await addStaffMessageForUser(
       userId,
       `Return update — order ${order.orderNo}: item received and inspected. Your refund of ₹${Math.round(record.amount / 100)} has been initiated — expect it within ${eta}.`,
@@ -965,6 +1105,7 @@ export async function adminListRefunds(query: AdminRefundQuery): Promise<AdminRe
     data: orders.map((o) => {
       const u = byId.get(String(o.userId));
       return toOrderDto(o, {
+        admin: true,
         customer: {
           id: String(o.userId),
           ...(u?.name ? { name: u.name } : {}),

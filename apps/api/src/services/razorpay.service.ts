@@ -134,6 +134,136 @@ export async function fetchRefund(refundId: string): Promise<RazorpayRefundStatu
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* RazorpayX payouts — COD refunds to the customer's UPI/bank account  */
+/* ------------------------------------------------------------------ */
+
+/** Where a payout goes (mirrors the order's refundDestination subdoc). */
+export interface PayoutDestination {
+  mode: 'upi' | 'bank';
+  upiId?: string | null;
+  accountHolder?: string | null;
+  accountNumber?: string | null;
+  ifsc?: string | null;
+}
+
+export interface RazorpayPayout {
+  id: string;
+  /** RazorpayX lifecycle: queued | pending | processing | processed | reversed | cancelled | rejected | failed. */
+  status: string;
+  offline: boolean;
+}
+
+export function isPayoutConfigured(): boolean {
+  return Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET && env.RAZORPAYX_ACCOUNT_NUMBER);
+}
+
+/** The payouts API is not in the razorpay SDK — call REST with basic auth. */
+async function payoutPost<T>(path: string, body: unknown): Promise<T> {
+  const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString('base64');
+  const res = await fetch(`https://api.razorpay.com/v1${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Basic ${auth}` },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => null)) as
+    | (T & { error?: { description?: string } })
+    | null;
+  if (!res.ok || !json) {
+    throw new ApiError(
+      502,
+      'RAZORPAYX_PAYOUT_FAILED',
+      json?.error?.description
+        ? `Razorpay payout failed: ${json.error.description}`
+        : 'Razorpay payout failed. Please try again.',
+    );
+  }
+  return json;
+}
+
+/**
+ * Pay a refund out to the customer's UPI ID or bank account via RazorpayX
+ * (contact → fund account → payout). Without keys/account number it returns an
+ * offline payout so the COD refund flow stays testable locally.
+ */
+export async function createPayout(input: {
+  amountPaise: number;
+  reference: string; // order number — shows up in the RazorpayX dashboard
+  customerName: string;
+  customerContact?: string | undefined;
+  destination: PayoutDestination;
+}): Promise<RazorpayPayout> {
+  if (!isPayoutConfigured()) {
+    return {
+      id: `pout_test_${crypto.randomBytes(8).toString('hex')}`,
+      status: 'processing',
+      offline: true,
+    };
+  }
+  const { destination: dest } = input;
+  const contact = await payoutPost<{ id: string }>('/contacts', {
+    name: input.customerName,
+    type: 'customer',
+    reference_id: input.reference,
+    ...(input.customerContact ? { contact: input.customerContact } : {}),
+  });
+  const fundAccount = await payoutPost<{ id: string }>(
+    '/fund_accounts',
+    dest.mode === 'upi'
+      ? { contact_id: contact.id, account_type: 'vpa', vpa: { address: dest.upiId } }
+      : {
+          contact_id: contact.id,
+          account_type: 'bank_account',
+          bank_account: {
+            name: dest.accountHolder,
+            ifsc: dest.ifsc,
+            account_number: dest.accountNumber,
+          },
+        },
+  );
+  // Narration: bank statements allow ≤30 chars, alphanumeric + spaces only.
+  const narration = `Refund ${input.reference}`.replace(/[^A-Za-z0-9 ]/g, ' ').slice(0, 30);
+  const payout = await payoutPost<{ id: string; status?: string }>('/payouts', {
+    account_number: env.RAZORPAYX_ACCOUNT_NUMBER,
+    fund_account_id: fundAccount.id,
+    amount: input.amountPaise,
+    currency: 'INR',
+    mode: dest.mode === 'upi' ? 'UPI' : 'IMPS',
+    purpose: 'refund',
+    queue_if_low_balance: true,
+    reference_id: input.reference,
+    narration,
+  });
+  return { id: payout.id, status: payout.status ?? 'processing', offline: false };
+}
+
+/**
+ * Fetch the current state of a payout ("Check status" for COD refunds).
+ * Offline/test payout ids report 'processed' so the tracker completes locally.
+ */
+export async function fetchPayout(payoutId: string): Promise<RazorpayPayout> {
+  if (!isPayoutConfigured() || payoutId.startsWith('pout_test_')) {
+    return { id: payoutId, status: 'processed', offline: true };
+  }
+  const auth = Buffer.from(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`).toString('base64');
+  const res = await fetch(`https://api.razorpay.com/v1/payouts/${encodeURIComponent(payoutId)}`, {
+    headers: { Authorization: `Basic ${auth}` },
+  });
+  const json = (await res.json().catch(() => null)) as
+    | { id: string; status?: string; error?: { description?: string } }
+    | null;
+  if (!res.ok || !json) {
+    throw new ApiError(
+      502,
+      'RAZORPAYX_PAYOUT_LOOKUP_FAILED',
+      json?.error?.description
+        ? `Razorpay payout lookup failed: ${json.error.description}`
+        : 'Could not reach Razorpay to check the payout.',
+    );
+  }
+  return { id: json.id, status: json.status ?? 'pending', offline: false };
+}
+
 /** Verify webhook authenticity: HMAC_SHA256(rawBody, WEBHOOK_SECRET) === X-Razorpay-Signature. */
 export function verifyWebhookSignature(
   rawBody: Buffer | string,

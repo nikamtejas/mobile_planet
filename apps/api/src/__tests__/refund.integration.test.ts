@@ -390,3 +390,116 @@ describe('direct admin refunds', () => {
     expect(tooMuch.body.error.code).toBe('INVALID_REFUND_AMOUNT');
   });
 });
+
+describe('COD refund pays out via RazorpayX once the customer adds UPI/bank details', () => {
+  let orderId = '';
+  let payoutRefundId = '';
+
+  it('rejects payout details on an order with no refund pending (409)', async () => {
+    orderId = await placeCodOrder();
+    await markDelivered(orderId);
+    const res = await request(app)
+      .post(`/api/orders/${orderId}/refund-destination`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'upi', upiId: 'refund.customer@okbank' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('NO_PAYOUT_PENDING');
+  });
+
+  it('validates the destination (bad UPI id / bad IFSC → 422)', async () => {
+    await request(app)
+      .post(`/api/orders/${orderId}/return`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ type: 'refund', reason: 'Speaker crackles at volume', method: 'pickup' });
+    await request(app)
+      .post(`/api/admin/orders/${orderId}/return`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'approve' });
+
+    const badUpi = await request(app)
+      .post(`/api/orders/${orderId}/refund-destination`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'upi', upiId: 'not a upi id' });
+    expect(badUpi.status).toBe(422);
+
+    const badIfsc = await request(app)
+      .post(`/api/orders/${orderId}/refund-destination`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        mode: 'bank',
+        accountHolder: 'Refund Customer',
+        accountNumber: '123456789012',
+        ifsc: 'BADIFSC',
+      });
+    expect(badIfsc.status).toBe(422);
+  });
+
+  it('masks the bank account for the customer, full for admin', async () => {
+    const res = await request(app)
+      .post(`/api/orders/${orderId}/refund-destination`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        mode: 'bank',
+        accountHolder: 'Refund Customer',
+        accountNumber: '123456789012',
+        ifsc: 'HDFC0001234',
+      });
+    expect(res.status).toBe(200);
+    expect(res.body.data.refundDestination.accountNumber).toBe('••••9012');
+    expect(res.body.data.refundDestination.ifsc).toBe('HDFC0001234');
+
+    const adminView = await request(app)
+      .get(`/api/admin/orders/${orderId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(adminView.body.data.refundDestination.accountNumber).toBe('123456789012');
+  });
+
+  it('lets the customer switch to UPI while no payout has left', async () => {
+    const res = await request(app)
+      .post(`/api/orders/${orderId}/refund-destination`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'upi', upiId: 'refund.customer@okbank' });
+    expect(res.status).toBe(200);
+    expect(res.body.data.refundDestination.mode).toBe('upi');
+    expect(res.body.data.refundDestination.upiId).toBe('refund.customer@okbank');
+  });
+
+  it('receiving the item pays out through RazorpayX (not manual)', async () => {
+    const res = await request(app)
+      .post(`/api/admin/orders/${orderId}/return/received`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    const rec = res.body.data.refunds[0];
+    expect(rec.gateway).toBe('razorpayx');
+    expect(rec.status).toBe('processing');
+    expect(rec.refundId).toMatch(/^pout_test_/);
+    expect(res.body.data.paymentStatus).toBe('refunded');
+    payoutRefundId = rec.refundId;
+  });
+
+  it('blocks changing the destination once the payout is in flight (409)', async () => {
+    const res = await request(app)
+      .post(`/api/orders/${orderId}/refund-destination`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ mode: 'upi', upiId: 'other@okbank' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('PAYOUT_IN_FLIGHT');
+  });
+
+  it('payouts cannot be completed manually — only via "Check status" (409)', async () => {
+    const res = await request(app)
+      .post(`/api/admin/orders/${orderId}/refunds/${payoutRefundId}/complete`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('GATEWAY_REFUND');
+  });
+
+  it('"Check status" completes the payout from the gateway state', async () => {
+    const res = await request(app)
+      .post(`/api/admin/orders/${orderId}/refunds/${payoutRefundId}/sync`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.refunds[0].status).toBe('completed');
+    expect(res.body.data.refunds[0].completedAt).toBeDefined();
+  });
+});

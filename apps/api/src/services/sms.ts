@@ -59,7 +59,11 @@ class TwilioSmsSender implements SmsSender {
   }
 
   async sendOtp(mobile: string, code: string): Promise<void> {
-    await this.send(mobile, `${code} is your Mobile Planet verification code.`);
+    const minutes = Math.max(1, Math.round(env.OTP_TTL / 60));
+    await this.send(
+      mobile,
+      `${code} is your Mobile Planet verification code. Valid for ${minutes} minutes. Never share it with anyone.`,
+    );
   }
   async sendMessage(mobile: string, message: string): Promise<void> {
     await this.send(mobile, message);

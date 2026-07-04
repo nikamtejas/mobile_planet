@@ -81,6 +81,9 @@ const envSchema = z.object({
   // Without it, payouts run in offline/test mode (like the other Razorpay flows).
   RAZORPAYX_ACCOUNT_NUMBER: z.string().optional(),
 
+  // Public storefront origin — used to build links in transactional emails.
+  WEB_URL: z.string().default('http://localhost:3000'),
+
   // Company identity (printed on invoices). Override with the real values.
   STORE_LEGAL_NAME: z.string().default('Mobile Planet'),
   STORE_GSTIN: z.string().default('27AAAAA0000A1Z5'),

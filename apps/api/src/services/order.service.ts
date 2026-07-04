@@ -48,7 +48,12 @@ import {
   refundPayment,
 } from './razorpay.service';
 import { generateInvoice } from './invoice.service';
-import { notifyOrderConfirmed, notifyUserEmail } from './notification.service';
+import {
+  notifyOrderConfirmed,
+  notifyOrderDelivered,
+  notifyOrderShipped,
+  notifyUserEmail,
+} from './notification.service';
 import { getApplicableBuyback, markBuybackAdjusted } from './buyback.service';
 import { getReturnWindowDays } from './settings.service';
 import { addStaffMessageForUser, addUserMessage } from './support.service';
@@ -719,11 +724,7 @@ async function bookShipment(order: OrderDoc): Promise<void> {
     userId,
     `Delivery update — order ${order.orderNo}: shipped! Track it live on your order page (tracking ${booked.trackingId}) — arriving by ${fmtDay(booked.expectedAt)}. Share the delivery OTP shown there with the agent at handover.`,
   );
-  void notifyUserEmail(
-    userId,
-    `Your order ${order.orderNo} has shipped`,
-    `Hi,\n\nGood news — your order ${order.orderNo} is on its way (tracking ${booked.trackingId}) and should arrive by ${fmtDay(booked.expectedAt)}.\n\nTrack it live and find your delivery OTP here: /order/${String(order._id)}\n\n— Mobile Planet`,
-  );
+  void notifyOrderShipped(order);
 }
 
 /** Forward-only movement; 'failed' sits outside the ranking and loops back
@@ -805,11 +806,7 @@ export async function updateShipment(
       `Delivery update — order ${order.orderNo}: delivered. Thanks for shopping with Mobile Planet — your GST invoice is on the order page.`,
       staffId,
     );
-    void notifyUserEmail(
-      userId,
-      `Order ${order.orderNo} delivered`,
-      `Hi,\n\nYour order ${order.orderNo} was delivered${s.agentName ? ` by ${s.agentName}` : ''} today. Your GST invoice is available on the order page: /order/${String(order._id)}\n\n— Mobile Planet`,
-    );
+    void notifyOrderDelivered(order);
   } else if (input.status === 'failed') {
     await addStaffMessageForUser(
       userId,

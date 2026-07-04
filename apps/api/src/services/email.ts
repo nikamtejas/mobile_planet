@@ -1,10 +1,23 @@
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../config/env';
+import { otpEmailHtml } from './email-templates';
+
+/** PDF (or other file) attached to a transactional email. */
+export interface EmailAttachment {
+  filename: string;
+  path: string;
+}
+
+export interface EmailOptions {
+  /** Branded HTML body; the plain-text `body` stays as the fallback. */
+  html?: string;
+  attachments?: EmailAttachment[];
+}
 
 /** Swap-in point for Resend / SES later — all senders implement this. */
 export interface EmailSender {
   sendOtp(email: string, code: string): Promise<void>;
-  sendMessage(email: string, subject: string, body: string): Promise<void>;
+  sendMessage(email: string, subject: string, body: string, opts?: EmailOptions): Promise<void>;
 }
 
 /** Dev stub: prints messages to the server log so flows work without a gateway. */
@@ -12,8 +25,14 @@ class ConsoleEmailSender implements EmailSender {
   async sendOtp(email: string, code: string): Promise<void> {
     console.log(`[EMAIL:console] verification code for ${email}: ${code}`);
   }
-  async sendMessage(email: string, subject: string, body: string): Promise<void> {
-    console.log(`[EMAIL:console] to ${email} — ${subject}: ${body}`);
+  async sendMessage(email: string, subject: string, body: string, opts?: EmailOptions): Promise<void> {
+    const extras = [
+      opts?.html ? 'html body' : null,
+      ...(opts?.attachments?.map((a) => `attachment: ${a.filename}`) ?? []),
+    ].filter(Boolean);
+    console.log(
+      `[EMAIL:console] to ${email} — ${subject}: ${body}${extras.length ? ` [${extras.join(', ')}]` : ''}`,
+    );
   }
 }
 
@@ -47,21 +66,25 @@ class SmtpEmailSender implements EmailSender {
   }
 
   async sendOtp(email: string, code: string): Promise<void> {
+    const minutes = Math.max(1, Math.round(env.OTP_TTL / 60));
     await this.transporter.sendMail({
       from: env.EMAIL_FROM,
       to: email,
-      subject: 'Your Mobile Planet verification code',
-      text: `Your Mobile Planet verification code is ${code}. It expires shortly. If you didn't request this, you can ignore this email.`,
-      html: `<div style="font-family:system-ui,Segoe UI,sans-serif;color:#111">
-        <p>Your Mobile Planet verification code is:</p>
-        <p style="font-size:28px;font-weight:700;letter-spacing:4px;margin:12px 0">${code}</p>
-        <p style="color:#666">It expires shortly. If you didn't request this, you can ignore this email.</p>
-      </div>`,
+      subject: `${code} is your Mobile Planet verification code`,
+      text: `${code} is your Mobile Planet verification code — valid for ${minutes} minutes. Never share it with anyone. If you didn't request this, ignore this email.`,
+      html: otpEmailHtml(code, minutes),
     });
   }
 
-  async sendMessage(email: string, subject: string, body: string): Promise<void> {
-    await this.transporter.sendMail({ from: env.EMAIL_FROM, to: email, subject, text: body });
+  async sendMessage(email: string, subject: string, body: string, opts?: EmailOptions): Promise<void> {
+    await this.transporter.sendMail({
+      from: env.EMAIL_FROM,
+      to: email,
+      subject,
+      text: body,
+      ...(opts?.html ? { html: opts.html } : {}),
+      ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+    });
   }
 }
 

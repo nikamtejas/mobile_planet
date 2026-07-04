@@ -260,6 +260,10 @@ export const brandApi = {
   list: () => req<{ data: BrandDto[] }>('/api/brands'),
 };
 
+export const categoryApi = {
+  list: () => req<{ data: CategoryDto[] }>('/api/categories'),
+};
+
 /** Public product detail (used by compare to pull full specifications). */
 export const productApi = {
   get: (slug: string) =>
@@ -330,14 +334,29 @@ export const reviewsAdminApi = {
 export const storeApi = (q?: string) =>
   req<{ data: StoreLocationDto[] }>(`/api/stores${q ? `?q=${encodeURIComponent(q)}` : ''}`);
 
-/** Store-pickup finder: stores ranked by pincode with availability for the SKUs. */
-export const pickupApi = (pincode: string, skus: string[]) =>
+/** Search origin: a pincode, browser coordinates, or both. */
+export type StoreSearchOrigin = { pincode?: string; lat?: number; lng?: number };
+
+const originQuery = (o: StoreSearchOrigin): string => {
+  const p = new URLSearchParams();
+  if (o.pincode) p.set('pincode', o.pincode);
+  if (o.lat !== undefined && o.lng !== undefined) {
+    p.set('lat', String(o.lat));
+    p.set('lng', String(o.lng));
+  }
+  return p.toString();
+};
+
+/** Store-pickup finder: stores ranked by distance from the pincode or live
+ *  location, with availability for the SKUs and per-store hours/slots. */
+export const pickupApi = (origin: StoreSearchOrigin, skus: string[]) =>
   req<{ data: PickupOptionsDto }>(
-    `/api/stores/pickup?pincode=${encodeURIComponent(pincode)}&skus=${encodeURIComponent(skus.join(','))}`,
+    `/api/stores/pickup?${originQuery(origin)}&skus=${encodeURIComponent(skus.join(','))}`,
   );
 
-/** Return drop-off: all stores + appointment slots (any store accepts returns). */
-export const dropoffApi = () => req<{ data: DropoffOptionsDto }>('/api/stores/dropoff-options');
+/** Return drop-off: stores ranked by distance (any store accepts returns). */
+export const dropoffApi = (origin: StoreSearchOrigin = {}) =>
+  req<{ data: DropoffOptionsDto }>(`/api/stores/dropoff-options?${originQuery(origin)}`);
 
 export const newsletterApi = (email: string) =>
   req<{ ok: boolean }>('/api/newsletter/subscribe', { method: 'POST', body: { email } });
@@ -482,6 +501,16 @@ export const storesAdminApi = {
       method: 'PUT',
       body: { sku, stock },
     }),
+  /** Copy every stock row from another store into this one. */
+  cloneStock: (id: string, fromStoreId: string) =>
+    req<{ data: { copied: number; inStock: number } }>(`/api/admin/stores/${id}/stock/clone`, {
+      method: 'POST',
+      body: { fromStoreId },
+    }),
+  deleteStock: (id: string, sku: string) =>
+    req<void>(`/api/admin/stores/${id}/stock/${encodeURIComponent(sku)}`, { method: 'DELETE' }),
+  clearStock: (id: string) =>
+    req<{ data: { deleted: number } }>(`/api/admin/stores/${id}/stock`, { method: 'DELETE' }),
   /** One SKU's shelf stock across every store (catalog availability editor). */
   stockBySku: (sku: string) =>
     req<{ data: SkuStoreStockDto[] }>(`/api/admin/stores/stock?sku=${encodeURIComponent(sku)}`),

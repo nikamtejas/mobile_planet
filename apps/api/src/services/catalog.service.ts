@@ -295,32 +295,38 @@ export async function getCategories(): Promise<CategoryDto[]> {
 
 /* ------------------------------ Admin CRUD ------------------------------ */
 
-export async function createBrand(input: unknown) {
-  return BrandModel.create(input as object);
+// Admin responses go through the same DTO mappers as the public API so the
+// client always sees `id` (raw lean docs only carry `_id`).
+export async function createBrand(input: unknown): Promise<BrandDto> {
+  const doc = await BrandModel.create(input as object);
+  return toBrandDto(doc.toObject() as Lean<Brand>);
 }
-export async function listBrands() {
-  return BrandModel.find().sort({ name: 1 }).lean();
+export async function listBrands(): Promise<BrandDto[]> {
+  const brands = (await BrandModel.find().sort({ name: 1 }).lean()) as Lean<Brand>[];
+  return brands.map(toBrandDto);
 }
-export async function updateBrand(id: string, input: object) {
+export async function updateBrand(id: string, input: object): Promise<BrandDto> {
   const brand = await BrandModel.findByIdAndUpdate(id, { $set: input }, { new: true });
   if (!brand) throw new ApiError(404, 'BRAND_NOT_FOUND', 'Brand not found');
-  return brand;
+  return toBrandDto(brand.toObject() as Lean<Brand>);
 }
 export async function deleteBrand(id: string) {
   const res = await BrandModel.findByIdAndDelete(id);
   if (!res) throw new ApiError(404, 'BRAND_NOT_FOUND', 'Brand not found');
 }
 
-export async function createCategory(input: object) {
-  return CategoryModel.create(input);
+export async function createCategory(input: object): Promise<CategoryDto> {
+  const doc = await CategoryModel.create(input);
+  return toCategoryDto(doc.toObject() as Lean<Category>);
 }
-export async function listCategories() {
-  return CategoryModel.find().sort({ name: 1 }).lean();
+export async function listCategories(): Promise<CategoryDto[]> {
+  const categories = (await CategoryModel.find().sort({ name: 1 }).lean()) as Lean<Category>[];
+  return categories.map(toCategoryDto);
 }
-export async function updateCategory(id: string, input: object) {
+export async function updateCategory(id: string, input: object): Promise<CategoryDto> {
   const category = await CategoryModel.findByIdAndUpdate(id, { $set: input }, { new: true });
   if (!category) throw new ApiError(404, 'CATEGORY_NOT_FOUND', 'Category not found');
-  return category;
+  return toCategoryDto(category.toObject() as Lean<Category>);
 }
 export async function deleteCategory(id: string) {
   const res = await CategoryModel.findByIdAndDelete(id);

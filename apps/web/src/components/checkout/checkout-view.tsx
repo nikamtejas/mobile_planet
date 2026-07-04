@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/providers/auth';
 import { useCart } from '@/providers/cart';
-import { addressApi, buybackApi, orderApi, paymentApi, pickupApi } from '@/lib/client-api';
+import { addressApi, buybackApi, orderApi, paymentApi, pickupApi, type StoreSearchOrigin } from '@/lib/client-api';
 import { track } from '@/lib/analytics';
 import { OrderSummary } from './order-summary';
+import { locate, StoreMeta } from '@/components/stores/nearby';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -143,13 +144,12 @@ export function CheckoutView() {
     }
   };
 
-  const findStores = async (e: FormEvent) => {
-    e.preventDefault();
+  const searchStores = async (origin: StoreSearchOrigin) => {
     if (!cart || cart.items.length === 0) return;
     setPickupLoading(true);
     setError(null);
     try {
-      const r = await pickupApi(pickupPincode, cart.items.map((i) => i.sku));
+      const r = await pickupApi(origin, cart.items.map((i) => i.sku));
       setPickupOptions(r.data);
       const firstAvailable = r.data.stores.find((s) => s.available);
       setPickupStoreId(firstAvailable?.store.id ?? '');
@@ -158,6 +158,22 @@ export function CheckoutView() {
       setError(err instanceof Error ? err.message : 'Could not find stores');
     } finally {
       setPickupLoading(false);
+    }
+  };
+
+  const findStores = (e: FormEvent) => {
+    e.preventDefault();
+    void searchStores({ pincode: pickupPincode });
+  };
+
+  // Realtime location: browser geolocation → distance-ranked stores.
+  const findStoresNearMe = async () => {
+    setError(null);
+    try {
+      const pos = await locate();
+      await searchStores(pos);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not get your location');
     }
   };
 
@@ -261,7 +277,12 @@ export function CheckoutView() {
   const inputCls =
     'h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
-  const bbSelected = buybacks.find((b) => b.id === selectedBuyback);
+  // Only inspected/accepted trade-ins hold a verified value; the rest are
+  // shown locked so the customer knows what unlocks the credit.
+  const usableBuybacks = buybacks.filter((b) => ['inspected', 'accepted'].includes(b.status));
+  const pendingBuybacks = buybacks.filter((b) => !['inspected', 'accepted'].includes(b.status));
+
+  const bbSelected = usableBuybacks.find((b) => b.id === selectedBuyback);
   const credit = bbSelected ? (bbSelected.revisedQuote?.amount ?? bbSelected.quote.finalQuote) : 0;
   const cappedCredit = cart ? Math.min(credit, cart.totals.total) : 0;
   const displayTotals: OrderTotals | null = cart
@@ -309,57 +330,83 @@ export function CheckoutView() {
           {fulfilMode === 'pickup' && (
             <section>
               <h2 className="mb-3 font-semibold">Pick a store</h2>
-              <form onSubmit={findStores} className="flex gap-2">
-                <input
-                  className={cn(inputCls, 'w-40')}
-                  inputMode="numeric"
-                  placeholder="Your pincode"
-                  value={pickupPincode}
-                  onChange={(e) => setPickupPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                  aria-label="Pincode"
-                />
-                <Button type="submit" size="sm" variant="outline" disabled={pickupLoading || pickupPincode.length !== 6}>
-                  {pickupLoading ? 'Searching…' : 'Find stores'}
+              <div className="flex flex-wrap gap-2">
+                <form onSubmit={findStores} className="flex gap-2">
+                  <input
+                    className={cn(inputCls, 'w-40')}
+                    inputMode="numeric"
+                    placeholder="Your pincode"
+                    value={pickupPincode}
+                    onChange={(e) => setPickupPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    aria-label="Pincode"
+                  />
+                  <Button type="submit" size="sm" variant="outline" disabled={pickupLoading || pickupPincode.length !== 6}>
+                    {pickupLoading ? 'Searching…' : 'Find stores'}
+                  </Button>
+                </form>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={pickupLoading}
+                  onClick={() => void findStoresNearMe()}
+                >
+                  Use my location
                 </Button>
-              </form>
+              </div>
 
               {pickupOptions && (
                 <div className="mt-3 space-y-2">
-                  {pickupOptions.stores.map(({ store, available, unavailableSkus }) => (
+                  {pickupOptions.origin && (
+                    <p className="text-xs text-muted-foreground">
+                      Stores near {pickupOptions.origin.source === 'location' ? 'your location' : `pincode ${pickupOptions.pincode}`}
+                      , closest first
+                      {pickupOptions.origin.source === 'approximate' ? ' (approximate distances)' : ''}.
+                    </p>
+                  )}
+                  {pickupOptions.stores.map((opt) => (
                     <label
-                      key={store.id}
+                      key={opt.store.id}
                       className={cn(
                         'flex items-start gap-3 rounded-lg border p-3',
-                        !available && 'opacity-60',
-                        available && 'cursor-pointer',
-                        pickupStoreId === store.id ? 'border-primary bg-primary/5' : 'border-border',
+                        !opt.available && 'opacity-60',
+                        opt.available && 'cursor-pointer',
+                        pickupStoreId === opt.store.id ? 'border-primary bg-primary/5' : 'border-border',
                       )}
                     >
                       <input
                         type="radio"
                         name="pickupStore"
                         className="mt-1 cursor-pointer accent-[hsl(var(--primary))]"
-                        disabled={!available}
-                        checked={pickupStoreId === store.id}
-                        onChange={() => setPickupStoreId(store.id)}
+                        disabled={!opt.available}
+                        checked={pickupStoreId === opt.store.id}
+                        onChange={() => {
+                          setPickupStoreId(opt.store.id);
+                          setPickupSlot('');
+                        }}
                       />
                       <span className="min-w-0 flex-1 text-sm">
-                        <span className="font-semibold">{store.name}</span>
+                        <span className="font-semibold">{opt.store.name}</span>
+                        {opt.nearby && (
+                          <span className="ml-2 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-primary">
+                            Nearby
+                          </span>
+                        )}
                         <br />
                         <span className="text-muted-foreground">
-                          {store.address}, {store.city} - {store.pincode}
-                          {store.hours ? ` · ${store.hours}` : ''}
+                          {opt.store.address}, {opt.store.city} - {opt.store.pincode}
                         </span>
+                        <StoreMeta info={opt} />
                       </span>
                       <span
                         className={cn(
                           'shrink-0 rounded px-2 py-0.5 text-xs font-medium',
-                          available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
+                          opt.available ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground',
                         )}
                       >
-                        {available
+                        {opt.available
                           ? 'Available'
-                          : `${unavailableSkus.length} item${unavailableSkus.length > 1 ? 's' : ''} unavailable`}
+                          : `${opt.unavailableSkus.length} item${opt.unavailableSkus.length > 1 ? 's' : ''} unavailable`}
                       </span>
                     </label>
                   ))}
@@ -379,14 +426,18 @@ export function CheckoutView() {
                         aria-label="Appointment slot"
                       >
                         <option value="">Choose a slot…</option>
-                        {pickupOptions.slots.map((s) => (
+                        {(
+                          pickupOptions.stores.find((s) => s.store.id === pickupStoreId)?.slots ??
+                          pickupOptions.slots
+                        ).map((s) => (
                           <option key={s} value={s}>
                             {s}
                           </option>
                         ))}
                       </select>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        Bring a valid ID and your order number to collect the phone.
+                        Slots follow the store’s opening hours. Bring a valid ID and your order
+                        number to collect the phone.
                       </p>
                     </div>
                   )}
@@ -514,24 +565,31 @@ export function CheckoutView() {
 
           {buybacks.length > 0 && (
             <section>
-              <h2 className="mb-3 font-semibold">Trade-in credit</h2>
+              <h2 className="mb-1 font-semibold">Trade-in credit</h2>
+              <p className="mb-3 text-sm text-muted-foreground">
+                Your old phone&apos;s value is confirmed once we collect and inspect it. Verified
+                trade-ins can be applied below — the amount is deducted from this order&apos;s
+                total.
+              </p>
               <div className="space-y-2">
-                <label
-                  className={cn(
-                    'flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm',
-                    !selectedBuyback ? 'border-primary bg-primary/5' : 'border-border',
-                  )}
-                >
-                  <input
-                    type="radio"
-                    name="bb"
-                    className="cursor-pointer accent-[hsl(var(--primary))]"
-                    checked={!selectedBuyback}
-                    onChange={() => setSelectedBuyback('')}
-                  />
-                  Don&apos;t apply a trade-in
-                </label>
-                {buybacks.map((b) => {
+                {usableBuybacks.length > 0 && (
+                  <label
+                    className={cn(
+                      'flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm',
+                      !selectedBuyback ? 'border-primary bg-primary/5' : 'border-border',
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="bb"
+                      className="cursor-pointer accent-[hsl(var(--primary))]"
+                      checked={!selectedBuyback}
+                      onChange={() => setSelectedBuyback('')}
+                    />
+                    Don&apos;t apply a trade-in
+                  </label>
+                )}
+                {usableBuybacks.map((b) => {
                   const amt = b.revisedQuote?.amount ?? b.quote.finalQuote;
                   return (
                     <label
@@ -549,7 +607,13 @@ export function CheckoutView() {
                           checked={selectedBuyback === b.id}
                           onChange={() => setSelectedBuyback(b.id)}
                         />
-                        {b.device.model} · {b.device.variant}
+                        <span>
+                          {b.device.model} · {b.device.variant}
+                          <br />
+                          <span className="text-xs text-primary">
+                            Inspected — value confirmed
+                          </span>
+                        </span>
                       </span>
                       <span className="font-semibold text-primary tabular-nums">
                         - {formatInr(amt)}
@@ -557,6 +621,33 @@ export function CheckoutView() {
                     </label>
                   );
                 })}
+                {pendingBuybacks.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border p-3 text-sm opacity-80"
+                  >
+                    <span>
+                      {b.device.model} · {b.device.variant}
+                      <br />
+                      <span className="text-xs text-muted-foreground">
+                        {b.status === 'revised' ? (
+                          <>
+                            We sent a revised offer —{' '}
+                            <Link href="/account/buyback" className="text-accent underline">
+                              accept or decline it
+                            </Link>{' '}
+                            to use the credit.
+                          </>
+                        ) : (
+                          `${b.status === 'scheduled' ? 'Pickup scheduled' : 'Pickup being arranged'} — the credit unlocks after we inspect your phone.`
+                        )}
+                      </span>
+                    </span>
+                    <span className="text-muted-foreground tabular-nums">
+                      ~{formatInr(b.revisedQuote?.amount ?? b.quote.finalQuote)}
+                    </span>
+                  </div>
+                ))}
               </div>
             </section>
           )}

@@ -1,6 +1,11 @@
 import { Router } from 'express';
-import { storeInputSchema, storeStockSetSchema, storeUpdateSchema } from '@mobile-planet/types';
-import type { StoreInput, StoreStockSet } from '@mobile-planet/types';
+import {
+  cloneStoreStockSchema,
+  storeInputSchema,
+  storeStockSetSchema,
+  storeUpdateSchema,
+} from '@mobile-planet/types';
+import type { CloneStoreStockInput, StoreInput, StoreStockSet } from '@mobile-planet/types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { validateBody } from '../middleware/validate';
 import { ApiError } from '../utils/errors';
@@ -33,6 +38,39 @@ storesAdminRouter.put('/:id/stock', validateBody(storeStockSetSchema), async (re
   try {
     const { sku, stock } = res.locals.validatedBody as StoreStockSet;
     res.json({ data: await stores.setStoreStock(req.params.id as string, sku, stock) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Copy every stock row from another store into this one (new-store bootstrap).
+storesAdminRouter.post(
+  '/:id/stock/clone',
+  validateBody(cloneStoreStockSchema),
+  async (req, res, next) => {
+    try {
+      const { fromStoreId } = res.locals.validatedBody as CloneStoreStockInput;
+      res.json({ data: await stores.cloneStoreStock(fromStoreId, req.params.id as string) });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+// Remove every stock row for this store.
+storesAdminRouter.delete('/:id/stock', async (req, res, next) => {
+  try {
+    res.json({ data: await stores.clearStoreStock(req.params.id as string) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Remove one SKU's stock row from this store.
+storesAdminRouter.delete('/:id/stock/:sku', async (req, res, next) => {
+  try {
+    await stores.deleteStoreStock(req.params.id as string, req.params.sku as string);
+    res.status(204).end();
   } catch (err) {
     next(err);
   }

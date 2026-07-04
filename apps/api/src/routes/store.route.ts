@@ -1,8 +1,21 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { ApiError } from '../utils/errors';
-import { findPickupStores, listStores, pickupSlots } from '../services/store.service';
+import { findDropoffStores, findPickupStores, listStores } from '../services/store.service';
 
 export const storeRouter = Router();
+
+/** Optional ?lat=&lng= (browser geolocation) and ?pincode= search origin. */
+function searchInput(req: Request): { pincode?: string; lat?: number; lng?: number } {
+  const pincode = typeof req.query.pincode === 'string' ? req.query.pincode.trim() : '';
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  const hasCoords =
+    Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  return {
+    ...(/^\d{6}$/.test(pincode) ? { pincode } : {}),
+    ...(hasCoords ? { lat, lng } : {}),
+  };
+}
 
 /** GET /api/stores?q= — public store locator list. */
 storeRouter.get('/', async (req, res, next) => {
@@ -14,32 +27,36 @@ storeRouter.get('/', async (req, res, next) => {
   }
 });
 
-/** GET /api/stores/dropoff-options — stores + appointment slots for dropping
- * off a return. Any store accepts returns, so no stock check is involved. */
-storeRouter.get('/dropoff-options', async (_req, res, next) => {
+/** GET /api/stores/dropoff-options?pincode=&lat=&lng= — stores for dropping
+ * off a return, ranked by distance from the customer when an origin is given,
+ * with live open/closed info and per-store appointment slots. Any store
+ * accepts returns, so no stock check is involved. */
+storeRouter.get('/dropoff-options', async (req, res, next) => {
   try {
-    res.json({ data: { stores: await listStores(), slots: pickupSlots() } });
+    res.json({ data: await findDropoffStores(searchInput(req)) });
   } catch (err) {
     next(err);
   }
 });
 
-/** GET /api/stores/pickup?pincode=411001&skus=SKU1,SKU2 — stores ranked by
- * pincode proximity with per-store availability for the SKUs + appointment slots. */
+/** GET /api/stores/pickup?pincode=411001&skus=SKU1,SKU2&lat=&lng= — stores
+ * ranked by distance (from browser coordinates or the geocoded pincode) with
+ * per-store availability for the SKUs, open/closed status and appointment
+ * slots that fit each store's opening hours. */
 storeRouter.get('/pickup', async (req, res, next) => {
   try {
-    const pincode = typeof req.query.pincode === 'string' ? req.query.pincode.trim() : '';
+    const input = searchInput(req);
     const skus =
       typeof req.query.skus === 'string'
         ? req.query.skus.split(',').map((s) => s.trim()).filter(Boolean)
         : [];
-    if (!/^\d{6}$/.test(pincode)) {
+    if (!input.pincode && input.lat === undefined) {
       throw new ApiError(422, 'INVALID_PINCODE', 'Enter a valid 6-digit pincode');
     }
     if (skus.length === 0) {
       throw new ApiError(422, 'SKUS_REQUIRED', 'Provide at least one SKU to check');
     }
-    res.json({ data: await findPickupStores(pincode, skus) });
+    res.json({ data: await findPickupStores(input, skus) });
   } catch (err) {
     next(err);
   }

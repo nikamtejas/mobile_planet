@@ -5,7 +5,7 @@ import { ordersAdminApi } from '@/lib/client-api';
 import { RefundRecords, ReturnAdminPanel } from '@/components/admin/refund-widgets';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { formatInr } from '@/lib/format';
+import { formatInr, orderItemsLabel } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { OrderDto, PaginationMeta, RefundQueueSummaryDto } from '@mobile-planet/types';
 
@@ -26,8 +26,9 @@ function RefundCase({ order, onChanged }: { order: OrderDto; onChanged: () => vo
     <li className="space-y-3 rounded-xl border border-border bg-card p-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-sm font-semibold">{order.orderNo}</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="truncate text-sm font-semibold">{orderItemsLabel(order.items)}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            <span className="font-mono">{order.orderNo}</span> ·{' '}
             {order.customer?.name || order.customer?.mobile || 'customer'} ·{' '}
             {new Date(order.createdAt).toLocaleDateString('en-IN')}
           </p>

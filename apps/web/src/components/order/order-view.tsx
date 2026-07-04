@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Clock, Download, Landmark, RotateCcw, Truck } from 'lucide-react';
-import { apiBase, dropoffApi, getToken, orderApi, settingsApi } from '@/lib/client-api';
+import { apiBase, dropoffApi, getToken, orderApi, settingsApi, type StoreSearchOrigin } from '@/lib/client-api';
 import { trackOnce } from '@/lib/analytics';
 import { OrderSummary } from '@/components/checkout/order-summary';
+import { locate, StoreMeta } from '@/components/stores/nearby';
 import { Badge } from '@/components/ui/badge';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { formatInr } from '@/lib/format';
@@ -18,81 +19,108 @@ import type {
   ReturnPickupDto,
 } from '@mobile-planet/types';
 
-const STEPS = ['created', 'confirmed', 'packed', 'shipped', 'delivered'] as const;
-
 const inputCls =
   'w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 const PICKUP_STEPS = ['scheduled', 'agent_assigned', 'out_for_pickup', 'picked_up'] as const;
 const PICKUP_STEP_LABELS = ['Scheduled', 'Agent assigned', 'Out for pickup', 'Picked up'] as const;
 
-const SHIP_STEPS = ['booked', 'picked_up', 'in_transit', 'out_for_delivery', 'delivered'] as const;
-const SHIP_STEP_LABELS = [
-  'Shipped',
-  'Picked up',
-  'In transit',
-  'Out for delivery',
-  'Delivered',
-] as const;
+const DELIVERY_STEPS = ['Order confirmed', 'Packed', 'Shipped', 'Out for delivery', 'Delivered'] as const;
+const PICKUP_ORDER_STEPS = ['Order confirmed', 'Packed', 'Ready for pickup', 'Picked up'] as const;
+
+const EVENT_LABELS: Record<string, string> = {
+  booked: 'Shipment booked',
+  picked_up: 'Picked up by courier',
+  in_transit: 'In transit',
+  out_for_delivery: 'Out for delivery',
+  delivered: 'Delivered',
+  failed: 'Delivery attempt failed',
+};
 
 const fmtArrive = (iso: string): string =>
   new Date(iso).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 
-/** Amazon-style live delivery tracker: milestone strip, the agent on the last
- *  mile, the handover OTP the customer shares at the door, and the event trail. */
-function DeliveryTracker({ order }: { order: OrderDto }) {
+/** The one Amazon-style tracker: Order confirmed → Packed → Shipped → Out for
+ *  delivery → Delivered, shown only once the purchase is confirmed. The order
+ *  status and the courier shipment are merged into a single strip; agent info,
+ *  handover OTP and the full event trail (collapsed) live here too. */
+function OrderTracker({ order }: { order: OrderDto }) {
+  const bought = order.paymentStatus === 'paid' || order.paymentMethod === 'cod';
+  if (!bought || order.status === 'created' || order.status === 'cancelled') return null;
+
+  const isPickup = order.fulfilment?.mode === 'pickup';
   const sh = order.shipment;
-  if (!sh) return null;
-  const failed = sh.status === 'failed';
-  const idx = SHIP_STEPS.indexOf(sh.status as (typeof SHIP_STEPS)[number]);
+  const steps = isPickup ? PICKUP_ORDER_STEPS : DELIVERY_STEPS;
+  const last = steps.length - 1;
+
+  let idx =
+    ({ confirmed: 0, packed: 1, shipped: 2, delivered: last } as Record<string, number>)[
+      order.status
+    ] ?? 0;
+  if (!isPickup && sh) {
+    if (sh.status === 'out_for_delivery' || sh.status === 'failed') idx = Math.max(idx, 3);
+    else if (sh.status === 'delivered') idx = last;
+  }
+
+  const failed = sh?.status === 'failed';
   const codDue = order.paymentMethod === 'cod' && order.paymentStatus === 'pending';
+  const eta = sh?.expectedAt ?? order.promisedAt;
+  const delivered = order.status === 'delivered' || sh?.status === 'delivered';
+
   return (
-    <section className="mt-6 rounded-xl border border-border bg-card p-4 text-sm">
+    <section className="mt-8 rounded-xl border border-border bg-card p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 font-semibold">
           <Truck className="h-4 w-4" aria-hidden />
-          Delivery <span className="font-mono text-xs font-normal">{sh.trackingId}</span>
+          {isPickup ? 'Pickup status' : 'Delivery status'}
         </h2>
-        {sh.status === 'delivered' && sh.deliveredAt ? (
+        {delivered ? (
           <span className="text-xs font-semibold text-primary">
-            Delivered {fmtArrive(sh.deliveredAt)}
+            {isPickup
+              ? 'Picked up'
+              : `Delivered${sh?.deliveredAt ? ` ${fmtArrive(sh.deliveredAt)}` : ''}`}
           </span>
-        ) : sh.expectedAt ? (
-          <span className="text-xs font-semibold text-primary">
-            Arriving by {fmtArrive(sh.expectedAt)}
-          </span>
+        ) : !isPickup && eta ? (
+          <span className="text-xs font-semibold text-primary">Arriving by {fmtArrive(eta)}</span>
         ) : null}
       </div>
 
-      {failed ? (
+      <ol
+        className={cn(
+          'mt-4 grid gap-1 text-center text-[11px]',
+          isPickup ? 'grid-cols-4' : 'grid-cols-5',
+        )}
+      >
+        {steps.map((label, i) => {
+          const done = i <= idx;
+          return (
+            <li key={label} className="flex flex-col items-center gap-0.5">
+              <span
+                className={cn(
+                  'flex h-6 w-6 items-center justify-center rounded-full border text-[10px]',
+                  done
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border text-muted-foreground',
+                )}
+              >
+                {i + 1}
+              </span>
+              <span className={done ? 'font-medium text-foreground' : 'text-muted-foreground'}>
+                {label}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+
+      {failed && sh && (
         <p className="mt-3 text-xs text-muted-foreground">
-          The last delivery attempt did not go through (attempt {sh.attempts}). We are
-          re-attempting on the next working day — no action needed from you.
+          The last delivery attempt did not go through (attempt {sh.attempts}). We are re-attempting
+          on the next working day — no action needed from you.
         </p>
-      ) : (
-        <ol className="mt-3 grid grid-cols-5 gap-1 text-center text-[11px]">
-          {SHIP_STEP_LABELS.map((label, i) => {
-            const done = idx >= 0 && i <= idx;
-            return (
-              <li key={label} className="flex flex-col items-center gap-0.5">
-                <span
-                  className={cn(
-                    'flex h-5 w-5 items-center justify-center rounded-full border text-[9px]',
-                    done
-                      ? 'border-primary bg-primary text-primary-foreground'
-                      : 'border-border text-muted-foreground',
-                  )}
-                >
-                  {i + 1}
-                </span>
-                <span className={done ? 'text-foreground' : 'text-muted-foreground'}>{label}</span>
-              </li>
-            );
-          })}
-        </ol>
       )}
 
-      {(sh.agentName || sh.lastLocation) && (
+      {sh && (sh.agentName || sh.lastLocation) && !delivered && (
         <p className="mt-3 text-xs text-muted-foreground">
           {sh.agentName && (
             <>
@@ -105,7 +133,7 @@ function DeliveryTracker({ order }: { order: OrderDto }) {
         </p>
       )}
 
-      {sh.otp && (sh.status === 'out_for_delivery' || failed) && (
+      {sh?.otp && (sh.status === 'out_for_delivery' || failed) && (
         <div className="mt-3 rounded-md bg-primary/10 px-3 py-2 text-center">
           <p className="text-xs text-muted-foreground">Share this OTP with the delivery agent</p>
           <p className="font-mono text-xl font-bold tracking-[0.4em] text-primary">{sh.otp}</p>
@@ -117,16 +145,24 @@ function DeliveryTracker({ order }: { order: OrderDto }) {
         </div>
       )}
 
-      {sh.events.length > 0 && (
-        <ul className="mt-3 space-y-0.5 border-t border-border pt-2 text-[11px] text-muted-foreground">
-          {[...sh.events].reverse().map((e, i) => (
-            <li key={i}>
-              {fmtShort(e.at)} — {e.status.replace(/_/g, ' ')}
-              {e.location ? ` · ${e.location}` : ''}
-              {e.note ? ` · ${e.note}` : ''}
-            </li>
-          ))}
-        </ul>
+      {sh && sh.events.length > 0 && (
+        <details className="mt-3 border-t border-border pt-2">
+          <summary className="cursor-pointer text-xs font-medium text-accent">
+            See all updates
+          </summary>
+          <p className="mt-2 font-mono text-[11px] text-muted-foreground">
+            Tracking ID: {sh.trackingId}
+          </p>
+          <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+            {[...sh.events].reverse().map((e, i) => (
+              <li key={i}>
+                {fmtShort(e.at)} — {EVENT_LABELS[e.status] ?? e.status.replace(/_/g, ' ')}
+                {e.location ? ` · ${e.location}` : ''}
+                {e.note ? ` · ${e.note}` : ''}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );
@@ -209,6 +245,7 @@ function ReturnPanel({ order, onUpdated }: { order: OrderDto; onUpdated: (o: Ord
   const [type, setType] = useState<'refund' | 'exchange'>('refund');
   const [method, setMethod] = useState<ReturnMethod>('pickup');
   const [dropOptions, setDropOptions] = useState<DropoffOptionsDto | null>(null);
+  const [dropPincode, setDropPincode] = useState(order.address.pincode);
   const [storeId, setStoreId] = useState('');
   const [slot, setSlot] = useState('');
   const [reason, setReason] = useState('');
@@ -221,13 +258,24 @@ function ReturnPanel({ order, onUpdated }: { order: OrderDto; onUpdated: (o: Ord
     void settingsApi.get().then((r) => setWindowDays(r.data.returnWindowDays)).catch(() => {});
   }, []);
 
-  // Stores + appointment slots are only needed once drop-off is picked.
+  const searchDropStores = useCallback(async (origin: StoreSearchOrigin) => {
+    try {
+      const r = await dropoffApi(origin);
+      setDropOptions(r.data);
+      // With a resolved origin the list is distance-ranked — preselect the closest.
+      setStoreId(r.data.origin ? (r.data.stores[0]?.store.id ?? '') : '');
+      setSlot('');
+    } catch {
+      setErr('Could not load stores — try courier pickup instead');
+    }
+  }, []);
+
+  // Nearby stores load as soon as drop-off is picked, seeded with the
+  // order's delivery pincode; the customer can re-search or use live location.
   useEffect(() => {
     if (method !== 'dropoff' || dropOptions) return;
-    void dropoffApi()
-      .then((r) => setDropOptions(r.data))
-      .catch(() => setErr('Could not load stores — try courier pickup instead'));
-  }, [method, dropOptions]);
+    void searchDropStores({ pincode: order.address.pincode });
+  }, [method, dropOptions, order.address.pincode, searchDropStores]);
 
   const rr = order.returnRequest;
   const deliveredAt = [...order.timeline].reverse().find((t) => t.status === 'delivered')?.at;
@@ -445,36 +493,103 @@ function ReturnPanel({ order, onUpdated }: { order: OrderDto; onUpdated: (o: Ord
           </div>
           {method === 'dropoff' && (
             <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className={cn(inputCls, 'w-32')}
+                  inputMode="numeric"
+                  placeholder="Pincode"
+                  aria-label="Pincode"
+                  value={dropPincode}
+                  onChange={(e) => setDropPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={dropPincode.length !== 6}
+                  onClick={() => void searchDropStores({ pincode: dropPincode })}
+                >
+                  Search
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setErr(null);
+                    void locate()
+                      .then((pos) => searchDropStores(pos))
+                      .catch((e2) =>
+                        setErr(e2 instanceof Error ? e2.message : 'Could not get your location'),
+                      );
+                  }}
+                >
+                  Use my location
+                </Button>
+              </div>
               {!dropOptions ? (
                 <p className="text-xs text-muted-foreground">Loading stores…</p>
               ) : (
                 <>
-                  <select
-                    className={cn(inputCls, 'cursor-pointer')}
-                    value={storeId}
-                    onChange={(e) => setStoreId(e.target.value)}
-                    required
-                  >
-                    <option value="">Choose a store…</option>
-                    {dropOptions.stores.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} — {s.city} {s.pincode}
-                      </option>
+                  {dropOptions.origin && (
+                    <p className="text-xs text-muted-foreground">
+                      Closest stores first
+                      {dropOptions.origin.source === 'approximate' ? ' (approximate distances)' : ''}.
+                    </p>
+                  )}
+                  <div className="max-h-72 space-y-2 overflow-y-auto">
+                    {dropOptions.stores.map((opt) => (
+                      <label
+                        key={opt.store.id}
+                        className={cn(
+                          'flex cursor-pointer items-start gap-3 rounded-lg border p-2.5',
+                          storeId === opt.store.id ? 'border-primary bg-primary/5' : 'border-border',
+                        )}
+                      >
+                        <input
+                          type="radio"
+                          name="dropStore"
+                          className="mt-1 cursor-pointer accent-[hsl(var(--primary))]"
+                          checked={storeId === opt.store.id}
+                          onChange={() => {
+                            setStoreId(opt.store.id);
+                            setSlot('');
+                          }}
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="text-sm font-semibold">{opt.store.name}</span>
+                          {opt.nearby && (
+                            <span className="ml-2 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-primary">
+                              Nearby
+                            </span>
+                          )}
+                          <br />
+                          <span className="text-xs text-muted-foreground">
+                            {opt.store.address}, {opt.store.city} - {opt.store.pincode}
+                          </span>
+                          <StoreMeta info={opt} />
+                        </span>
+                      </label>
                     ))}
-                  </select>
-                  <select
-                    className={cn(inputCls, 'cursor-pointer')}
-                    value={slot}
-                    onChange={(e) => setSlot(e.target.value)}
-                    required
-                  >
-                    <option value="">Choose a drop-off slot…</option>
-                    {dropOptions.slots.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
+                  </div>
+                  {storeId && (
+                    <select
+                      className={cn(inputCls, 'cursor-pointer')}
+                      value={slot}
+                      onChange={(e) => setSlot(e.target.value)}
+                      required
+                    >
+                      <option value="">Choose a drop-off slot…</option>
+                      {(
+                        dropOptions.stores.find((s) => s.store.id === storeId)?.slots ??
+                        dropOptions.slots
+                      ).map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </>
               )}
             </div>
@@ -863,11 +978,7 @@ export function OrderView({ orderId }: { orderId: string }) {
 
   const paid = order.paymentStatus === 'paid';
   const awaiting = order.paymentMethod === 'razorpay' && order.paymentStatus === 'pending';
-  const currentStep = STEPS.indexOf(order.status as (typeof STEPS)[number]);
   const isPickup = order.fulfilment?.mode === 'pickup';
-  // For pickup orders the last two stages read better as ready → picked up.
-  const stepLabel = (s: (typeof STEPS)[number]): string =>
-    isPickup ? (s === 'shipped' ? 'ready' : s === 'delivered' ? 'picked up' : s) : s;
 
   return (
     <main id="main" className="container mx-auto max-w-3xl px-4 py-8">
@@ -889,7 +1000,7 @@ export function OrderView({ orderId }: { orderId: string }) {
         <Badge variant={paid ? 'success' : order.paymentMethod === 'cod' ? 'primary' : 'default'}>
           Payment: {order.paymentMethod.toUpperCase()} · {order.paymentStatus}
         </Badge>
-        <Badge variant="outline">Status: {order.status}</Badge>
+        {order.status === 'cancelled' && <Badge variant="destructive">Cancelled</Badge>}
         {order.refund && (
           <Badge variant="accent">
             {order.refund.status === 'full' ? 'Refunded' : 'Partially refunded'} ·{' '}
@@ -905,38 +1016,7 @@ export function OrderView({ orderId }: { orderId: string }) {
         </p>
       )}
 
-      {/* Delivery promise until the live shipment tracker takes over. */}
-      {!order.shipment &&
-        order.promisedAt &&
-        !isPickup &&
-        !['delivered', 'cancelled'].includes(order.status) && (
-          <p className="mt-4 text-sm font-semibold text-primary">
-            Arriving by {fmtArrive(order.promisedAt)}
-          </p>
-        )}
-
-      {/* Tracking */}
-      <ol className="mt-8 grid grid-cols-5 gap-2 text-center text-xs">
-        {STEPS.map((s, i) => (
-          <li key={s} className="flex flex-col items-center gap-1">
-            <span
-              className={cn(
-                'flex h-6 w-6 items-center justify-center rounded-full border text-[10px]',
-                i <= currentStep
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border text-muted-foreground',
-              )}
-            >
-              {i + 1}
-            </span>
-            <span className={cn('capitalize', i <= currentStep ? 'text-foreground' : 'text-muted-foreground')}>
-              {stepLabel(s)}
-            </span>
-          </li>
-        ))}
-      </ol>
-
-      <DeliveryTracker order={order} />
+      <OrderTracker order={order} />
 
       <div className="mt-8 grid gap-6 md:grid-cols-[1fr_320px]">
         <div className="space-y-4">

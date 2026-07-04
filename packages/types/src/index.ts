@@ -1131,6 +1131,21 @@ export interface ReviewEligibilityDto {
 /* Store locator                                                      */
 /* ------------------------------------------------------------------ */
 
+/** One weekday's opening window in 24h "HH:mm" store-local (IST) time;
+ *  null = closed that day. */
+export const dayHoursSchema = z
+  .object({
+    open: z.string().regex(/^\d{2}:\d{2}$/),
+    close: z.string().regex(/^\d{2}:\d{2}$/),
+  })
+  .nullable();
+export type DayHours = z.infer<typeof dayHoursSchema>;
+
+/** Weekly opening hours, indexed Sunday (0) → Saturday (6), matching
+ *  `Date#getDay()`. */
+export const weeklyHoursSchema = z.array(dayHoursSchema).length(7);
+export type WeeklyHours = z.infer<typeof weeklyHoursSchema>;
+
 export interface StoreLocationDto {
   id: string;
   name: string;
@@ -1141,12 +1156,38 @@ export interface StoreLocationDto {
   lat: number;
   lng: number;
   phone?: string;
+  /** Legacy display string ("10am–9pm"); parsed into hours when
+   *  `openingHours` is absent. */
   hours?: string;
+  openingHours?: WeeklyHours;
 }
 
-/** Store-pickup finder: a store ranked by pincode proximity, with availability
+/** Where the nearby-store search measured distances from. */
+export interface StoreSearchOriginDto {
+  lat: number;
+  lng: number;
+  /** How the origin was resolved: browser geolocation, the pincode geocoder,
+   *  or a pincode-prefix approximation from known store locations. */
+  source: 'location' | 'geocoded' | 'approximate';
+}
+
+/** Live, per-store search results: how far, whether it is open right now, and
+ *  the appointment windows that fit its opening hours. */
+export interface NearbyStoreInfoDto {
+  /** Road-less straight-line distance; absent when no origin could be resolved. */
+  distanceKm?: number;
+  /** Within the suggested radius of the origin (see `radiusKm` on the options). */
+  nearby?: boolean;
+  openNow?: boolean;
+  /** "Open now · closes 9:00 PM" / "Opens 10:00 AM" / "Closed today". */
+  openLabel?: string;
+  /** Appointment windows clipped to this store's opening hours. */
+  slots?: string[];
+}
+
+/** Store-pickup finder: a store ranked by distance, with availability
  * for the requested SKUs. `unavailableSkus` lists what that store lacks. */
-export interface PickupStoreDto {
+export interface PickupStoreDto extends NearbyStoreInfoDto {
   store: StoreLocationDto;
   available: boolean;
   unavailableSkus: string[];
@@ -1154,15 +1195,24 @@ export interface PickupStoreDto {
 
 export interface PickupOptionsDto {
   pincode: string;
+  origin?: StoreSearchOriginDto;
+  /** Stores flagged `nearby` sit within this many km of the origin. */
+  radiusKm?: number;
   stores: PickupStoreDto[];
-  /** Appointment windows over the next few days, e.g. "Fri, 4 Jul · 11:00 AM – 1:00 PM". */
+  /** Generic appointment windows — fallback when a store has no `slots`. */
   slots: string[];
 }
 
-/** Return drop-off: every store plus the appointment windows (no stock check —
- *  any store accepts returns). */
+/** Return drop-off: stores ranked by distance from the customer (no stock
+ *  check — any store accepts returns). */
+export interface DropoffStoreDto extends NearbyStoreInfoDto {
+  store: StoreLocationDto;
+}
+
 export interface DropoffOptionsDto {
-  stores: StoreLocationDto[];
+  origin?: StoreSearchOriginDto;
+  radiusKm?: number;
+  stores: DropoffStoreDto[];
   slots: string[];
 }
 
@@ -1183,6 +1233,16 @@ export const storeStockSetSchema = z.object({
   stock: z.number().int().min(0),
 });
 export type StoreStockSet = z.infer<typeof storeStockSetSchema>;
+
+/** Admin: copy every pickup-stock row from another store into this one. */
+export const cloneStoreStockSchema = z.object({ fromStoreId: z.string().trim().min(1) });
+export type CloneStoreStockInput = z.infer<typeof cloneStoreStockSchema>;
+
+/** Result of a stock clone: rows copied, and how many of them hold units. */
+export interface CloneStockResultDto {
+  copied: number;
+  inStock: number;
+}
 
 /* ------------------------------------------------------------------ */
 /* Newsletter                                                         */
@@ -1235,6 +1295,7 @@ export const storeInputSchema = z.object({
   lng: z.number(),
   phone: z.string().optional(),
   hours: z.string().optional(),
+  openingHours: weeklyHoursSchema.optional(),
 });
 export type StoreInput = z.infer<typeof storeInputSchema>;
 export const storeUpdateSchema = storeInputSchema.partial();

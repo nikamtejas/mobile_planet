@@ -7,7 +7,7 @@ import { RefundRecords, ReturnAdminPanel } from '@/components/admin/refund-widge
 import { OrderSummary } from '@/components/checkout/order-summary';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { formatInr } from '@/lib/format';
+import { formatInr, orderItemsLabel } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type {
   OrderDto,
@@ -203,13 +203,29 @@ function ShipmentAdminPanel({ order, onChanged }: { order: OrderDto; onChanged: 
   );
 }
 
+const REFUND_REASONS = [
+  'Customer cancelled the order',
+  'Item returned after delivery',
+  'Damaged or defective item',
+  'Wrong item shipped',
+  'Delivery failed',
+  'Goodwill / price adjustment',
+] as const;
+
 function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<OrderStatus>(order.status);
+  const [refundMode, setRefundMode] = useState<'full' | 'partial'>('full');
   const [refundAmt, setRefundAmt] = useState('');
+  const [reasonPick, setReasonPick] = useState('');
   const [refundReason, setRefundReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // What is left to give back: the order total minus refunds already issued.
+  const refunded = order.refund?.amount ?? 0;
+  const refundable = Math.max(0, order.totals.total - refunded);
+  const canRefund = refundable > 0 && (order.paymentStatus === 'paid' || refunded > 0);
 
   const updateStatus = async () => {
     setBusy(true);
@@ -238,13 +254,15 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
   };
 
   const refund = async () => {
-    if (!confirm(`Issue refund for ${order.orderNo}?`)) return;
+    const amount = refundMode === 'partial' ? Number(refundAmt) * 100 : refundable;
+    const reason = reasonPick === 'other' ? refundReason.trim() : reasonPick;
+    if (!confirm(`Refund ${formatInr(amount)} on ${order.orderNo}?`)) return;
     setBusy(true);
     setErr(null);
     try {
       await ordersAdminApi.refund(order.id, {
-        ...(refundAmt ? { amount: Number(refundAmt) * 100 } : {}),
-        ...(refundReason ? { reason: refundReason } : {}),
+        ...(refundMode === 'partial' ? { amount } : {}),
+        ...(reason ? { reason } : {}),
       });
       onChanged();
     } catch (e) {
@@ -254,6 +272,10 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
     }
   };
 
+  const partialInvalid =
+    refundMode === 'partial' &&
+    (!refundAmt || Number(refundAmt) <= 0 || Number(refundAmt) * 100 > refundable);
+
   return (
     <li className="rounded-xl border border-border bg-card">
       <div className="flex flex-wrap items-center gap-2 p-3">
@@ -261,8 +283,9 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
           {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         </button>
         <div className="min-w-0 flex-1">
-          <p className="font-mono text-sm font-semibold">{order.orderNo}</p>
-          <p className="text-xs text-muted-foreground">
+          <p className="truncate text-sm font-semibold">{orderItemsLabel(order.items)}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            <span className="font-mono">{order.orderNo}</span> ·{' '}
             {order.customer?.name || order.customer?.mobile || 'customer'} ·{' '}
             {new Date(order.createdAt).toLocaleDateString()}
           </p>
@@ -344,17 +367,97 @@ function OrderRow({ order, onChanged }: { order: OrderDto; onChanged: () => void
           <ReturnAdminPanel order={order} onChanged={onChanged} />
           <RefundRecords order={order} onChanged={onChanged} />
 
-          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-2">
-            <span className="text-xs font-semibold uppercase text-muted-foreground">Refund</span>
-            <input className={cn(inputCls, 'w-28')} inputMode="numeric" placeholder="₹ (blank=full)" value={refundAmt} onChange={(e) => setRefundAmt(e.target.value.replace(/\D/g, ''))} />
-            <input className={cn(inputCls, 'w-48')} placeholder="Reason" value={refundReason} onChange={(e) => setRefundReason(e.target.value)} />
-            <Button type="button" size="sm" variant="destructive" onClick={refund} disabled={busy || order.refund?.status === 'full'}>
-              Issue refund
-            </Button>
-            <span className="text-xs text-muted-foreground">
-              {order.paymentMethod === 'razorpay' ? 'via Razorpay refund API' : 'manual (COD)'}
-            </span>
-          </div>
+          {(canRefund || refunded > 0) && (
+            <div className="space-y-2 rounded-lg border border-border p-3">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className="text-xs font-semibold uppercase text-muted-foreground">Refund</span>
+                <span className="text-xs text-muted-foreground">
+                  Order total <span className="font-medium text-foreground">{formatInr(order.totals.total)}</span>
+                  {' · '}already refunded <span className="font-medium text-foreground">{formatInr(refunded)}</span>
+                  {' · '}refundable <span className="font-semibold text-foreground">{formatInr(refundable)}</span>
+                </span>
+              </div>
+
+              {!canRefund ? (
+                <p className="text-xs text-muted-foreground">
+                  This order is fully refunded — nothing left to give back.
+                </p>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {(
+                      [
+                        { v: 'full', label: `Full refund (${formatInr(refundable)})` },
+                        { v: 'partial', label: 'Part of the amount' },
+                      ] as const
+                    ).map((o) => (
+                      <label key={o.v} className="flex cursor-pointer items-center gap-1.5 text-sm">
+                        <input
+                          type="radio"
+                          name={`refund-mode-${order.id}`}
+                          className="cursor-pointer accent-[hsl(var(--primary))]"
+                          checked={refundMode === o.v}
+                          onChange={() => setRefundMode(o.v)}
+                        />
+                        {o.label}
+                      </label>
+                    ))}
+                    {refundMode === 'partial' && (
+                      <input
+                        className={cn(inputCls, 'w-28')}
+                        inputMode="numeric"
+                        placeholder={`₹ up to ${Math.floor(refundable / 100)}`}
+                        value={refundAmt}
+                        onChange={(e) => setRefundAmt(e.target.value.replace(/\D/g, ''))}
+                        aria-label="Refund amount in rupees"
+                      />
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      className={cn(inputCls, 'cursor-pointer')}
+                      value={reasonPick}
+                      onChange={(e) => setReasonPick(e.target.value)}
+                      aria-label="Refund reason"
+                    >
+                      <option value="">Why is this refunded?</option>
+                      {REFUND_REASONS.map((r) => (
+                        <option key={r} value={r}>{r}</option>
+                      ))}
+                      <option value="other">Other…</option>
+                    </select>
+                    {reasonPick === 'other' && (
+                      <input
+                        className={cn(inputCls, 'w-52')}
+                        placeholder="Write the reason"
+                        value={refundReason}
+                        onChange={(e) => setRefundReason(e.target.value)}
+                      />
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={refund}
+                      disabled={
+                        busy ||
+                        partialInvalid ||
+                        !reasonPick ||
+                        (reasonPick === 'other' && !refundReason.trim())
+                      }
+                    >
+                      Issue refund
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      {order.paymentMethod === 'razorpay'
+                        ? 'Money goes back to the customer’s original payment method.'
+                        : 'COD — paid out to the customer’s UPI/bank details.'}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           {err && <p className="text-xs text-destructive">{err}</p>}
         </div>
       )}

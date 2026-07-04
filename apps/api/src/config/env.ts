@@ -106,6 +106,12 @@ const envSchema = z.object({
 
   // Observability: Sentry error tracking (unset → disabled).
   SENTRY_DSN: z.string().url().optional(),
+
+  // Store finder: external pincode geocoder (OpenStreetMap Nominatim-compatible).
+  // Results are cached in Mongo; set GEOCODER_URL='' to disable external calls
+  // (the finder then falls back to pincode-prefix approximation).
+  GEOCODER_URL: z.string().default('https://nominatim.openstreetmap.org/search'),
+  GEOCODER_TIMEOUT_MS: z.coerce.number().int().positive().default(4000),
 });
 
 const parsed = envSchema.safeParse(process.env);

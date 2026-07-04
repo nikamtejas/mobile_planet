@@ -87,6 +87,45 @@ describe('in-store pickup: finder → appointment → order → stock', () => {
     expect(res.status).toBe(422);
   });
 
+  it('annotates stores with km distances from the resolved origin', async () => {
+    const res = await request(app).get(`/api/stores/pickup?pincode=411001&skus=${SKU}`);
+    const { origin, radiusKm, stores } = res.body.data;
+    // Offline/test: the pincode resolves via the store-prefix approximation.
+    expect(origin.source).toBe('approximate');
+    expect(radiusKm).toBeGreaterThan(0);
+    expect(stores[0].distanceKm).toBe(0); // origin ≈ the Pune store itself
+    expect(stores[0].nearby).toBe(true);
+    expect(stores[1].distanceKm).toBeGreaterThan(500); // Bengaluru
+    expect(stores[1].nearby).toBe(false);
+  });
+
+  it('accepts browser coordinates instead of a pincode', async () => {
+    // Just south of the Pune store — like a customer sharing live location.
+    const res = await request(app).get(`/api/stores/pickup?lat=18.4&lng=73.8&skus=${SKU}`);
+    expect(res.status).toBe(200);
+    const { origin, stores } = res.body.data;
+    expect(origin.source).toBe('location');
+    expect(stores[0].store.name).toBe('MP Pune');
+    expect(stores[0].distanceKm).toBeGreaterThan(5);
+    expect(stores[0].distanceKm).toBeLessThan(20);
+  });
+
+  it('derives open-now status and per-store slots from the hours string', async () => {
+    // Give the near store hours; the far store keeps none (no open info).
+    await request(app)
+      .patch(`/api/admin/stores/${nearStoreId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ hours: '10am–9pm' });
+    const res = await request(app).get(`/api/stores/pickup?pincode=411001&skus=${SKU}`);
+    const near = res.body.data.stores[0];
+    expect(typeof near.openNow).toBe('boolean');
+    expect(near.openLabel).toMatch(/Open now|Opens|Closed/);
+    expect(near.slots.length).toBeGreaterThan(0);
+    expect(near.slots[0]).toMatch(/AM|PM/);
+    const far = res.body.data.stores[1];
+    expect(far.openLabel).toBeUndefined();
+  });
+
   it('rejects an order with neither an address nor pickup details', async () => {
     await request(app)
       .post('/api/cart/items')
@@ -141,5 +180,63 @@ describe('in-store pickup: finder → appointment → order → stock', () => {
   it('store finder reflects the reduced availability', async () => {
     const res = await request(app).get(`/api/stores/pickup?pincode=411001&skus=${SKU}`);
     expect(res.body.data.stores[0].available).toBe(true); // 2 units left
+  });
+});
+
+describe('store stock admin: clone / delete', () => {
+  it('copies every stock row from one store to another', async () => {
+    const res = await request(app)
+      .post(`/api/admin/stores/${farStoreId}/stock/clone`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ fromStoreId: nearStoreId });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ copied: 1, inStock: 1 });
+
+    // The far store can now fulfil the SKU in the finder.
+    const finder = await request(app).get(`/api/stores/pickup?pincode=560038&skus=${SKU}`);
+    const far = finder.body.data.stores.find(
+      (s: { store: { name: string } }) => s.store.name === 'MP Bengaluru',
+    );
+    expect(far.available).toBe(true);
+  });
+
+  it('rejects cloning a store onto itself (422)', async () => {
+    const res = await request(app)
+      .post(`/api/admin/stores/${nearStoreId}/stock/clone`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ fromStoreId: nearStoreId });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('SAME_STORE');
+  });
+
+  it('deletes a single stock row', async () => {
+    const del = await request(app)
+      .delete(`/api/admin/stores/${farStoreId}/stock/${SKU}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(del.status).toBe(204);
+    const rows = await request(app)
+      .get(`/api/admin/stores/${farStoreId}/stock`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(rows.body.data).toHaveLength(0);
+  });
+
+  it('deletes every stock row for a store', async () => {
+    const res = await request(app)
+      .delete(`/api/admin/stores/${nearStoreId}/stock`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.deleted).toBe(1);
+    const rows = await request(app)
+      .get(`/api/admin/stores/${nearStoreId}/stock`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(rows.body.data).toHaveLength(0);
+  });
+
+  it('requires staff auth for stock mutations', async () => {
+    const res = await request(app)
+      .post(`/api/admin/stores/${farStoreId}/stock/clone`)
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({ fromStoreId: nearStoreId });
+    expect(res.status).toBe(403);
   });
 });

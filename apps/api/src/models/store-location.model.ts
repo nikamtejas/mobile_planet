@@ -11,6 +11,10 @@ const storeLocationSchema = new Schema(
     lng: { type: Number, required: true },
     phone: { type: String },
     hours: { type: String },
+    /** Weekly opening hours, Sunday-first; null entry = closed that day
+     *  (shape enforced by weeklyHoursSchema at the route layer). Falls back
+     *  to parsing the legacy `hours` string when absent. */
+    openingHours: { type: [Schema.Types.Mixed], default: undefined },
   },
   { timestamps: true },
 );

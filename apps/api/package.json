@@ -10,6 +10,7 @@
     "start": "node dist/server.js",
     "seed": "tsx src/seed.ts",
     "make-admin": "tsx src/scripts/make-admin.ts",
+    "clone-store-stock": "tsx src/scripts/clone-store-stock.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "test": "vitest run",

@@ -73,6 +73,16 @@ export function BuybackView() {
                   </div>
                 </div>
 
+                {b.payout.mode === 'adjust' && !b.appliedToOrderId && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {['inspected', 'accepted'].includes(b.status)
+                      ? 'Value confirmed — apply this credit at checkout on your next phone.'
+                      : ['quoted', 'scheduled'].includes(b.status)
+                        ? 'The credit unlocks at checkout after we collect and inspect your phone.'
+                        : null}
+                  </p>
+                )}
+
                 {b.status === 'revised' && b.revisedQuote && (
                   <div className="mt-3 rounded-md bg-muted px-3 py-2 text-sm">
                     <p>

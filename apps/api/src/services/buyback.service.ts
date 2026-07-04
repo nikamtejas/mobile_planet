@@ -255,11 +255,17 @@ export async function getApplicableBuyback(
       'Please accept or decline the revised price before using this trade-in',
     );
   }
+  // A quote alone is not money yet: the credit unlocks only after we have the
+  // device in hand and it passed inspection ('inspected'/'accepted').
+  if (['quoted', 'scheduled'].includes(req.status)) {
+    throw new ApiError(
+      400,
+      'BUYBACK_NOT_INSPECTED',
+      'This trade-in can be applied after your old phone is collected and inspected',
+    );
+  }
   if (['rejected', 'cancelled', 'paid', 'adjusted'].includes(req.status)) {
     throw new ApiError(400, 'BUYBACK_NOT_ELIGIBLE', 'This trade-in cannot be applied');
-  }
-  if (['quoted', 'scheduled'].includes(req.status) && req.quote.expiresAt.getTime() < Date.now()) {
-    throw new ApiError(400, 'BUYBACK_EXPIRED', 'This trade-in quote has expired');
   }
   return { request: req, amount: effectiveAmount(req) };
 }
@@ -274,14 +280,15 @@ export async function markBuybackAdjusted(
   await req.save();
 }
 
-/** Eligible "adjust" trade-ins for the checkout picker. */
+/** Adjust-mode trade-ins for the checkout picker: 'inspected'/'accepted' are
+ *  usable (device verified, value locked); 'quoted'/'scheduled'/'revised' are
+ *  returned too so checkout can show why they are not usable yet. */
 export async function listApplicable(userId: string): Promise<BuybackRequestDto[]> {
   const reqs = await BuybackRequestModel.find({
     userId,
     'payout.mode': 'adjust',
     appliedToOrderId: { $exists: false },
-    // A 'revised' quote must be accepted first (→ 'accepted') before it's billable.
-    status: { $in: ['quoted', 'scheduled', 'inspected', 'accepted'] },
+    status: { $in: ['quoted', 'scheduled', 'revised', 'inspected', 'accepted'] },
   }).sort({ createdAt: -1 });
   return reqs.map(toRequestDto);
 }

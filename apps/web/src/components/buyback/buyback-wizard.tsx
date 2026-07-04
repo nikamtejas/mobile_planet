@@ -124,8 +124,8 @@ export function BuybackWizard() {
           We&apos;ll {fulfilMode === 'pickup' ? 'pick up your device' : 'see you at drop-off'} on{' '}
           {slot}.
           {payout === 'adjust'
-            ? ' Apply this credit at checkout on your next phone.'
-            : ' Cash payout after inspection.'}
+            ? ' Once we inspect it and confirm the value, the amount unlocks as a credit you can apply at checkout on your next phone.'
+            : ' Your cash payout is made after a quick inspection.'}
         </p>
         <div className="flex gap-3">
           <Link href="/account/buyback" className={cn(buttonVariants({ variant: 'primary' }))}>

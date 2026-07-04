@@ -2,7 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronRight, Plus, Store, Trash2, Upload } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  Store,
+  Trash2,
+  Upload,
+  XCircle,
+} from 'lucide-react';
 import { catalogAdminApi, storesAdminApi } from '@/lib/client-api';
 import { ProductImagesField } from './image-upload';
 import { Button } from '@/components/ui/button';
@@ -822,31 +832,79 @@ function CsvImport() {
         {name && <p className="mt-2 text-xs text-muted-foreground">{name}</p>}
       </div>
 
-      {err && <p className="text-sm text-destructive">{err}</p>}
-
-      {report && (
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="flex flex-wrap gap-4 text-sm">
-            <span>✓ Products: <b>{report.importedProducts}</b></span>
-            <span>✓ Variants: <b>{report.importedVariants}</b></span>
-            <span className={report.failedRows > 0 ? 'text-destructive' : ''}>
-              ✗ Failed rows: <b>{report.failedRows}</b>
-            </span>
+      {err && (
+        <div className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-4 text-sm">
+          <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-destructive" aria-hidden />
+          <div>
+            <p className="font-semibold text-destructive">No data was added</p>
+            <p className="mt-0.5 text-muted-foreground">
+              {err}. Check the file matches the sample format and upload it again.
+            </p>
           </div>
-          {report.errors.length > 0 && (
-            <div className="mt-3">
-              <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Row errors</p>
-              <ul className="space-y-1 text-sm">
-                {report.errors.map((e, i) => (
-                  <li key={i} className="rounded border border-destructive/30 bg-destructive/5 px-2 py-1">
-                    <span className="font-mono text-xs">row {e.row}</span> — {e.message}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </div>
       )}
+
+      {report && (() => {
+        const added = report.importedProducts > 0 || report.importedVariants > 0;
+        const allOk = added && report.failedRows === 0;
+        return (
+          <div
+            className={cn(
+              'rounded-xl border p-4',
+              allOk
+                ? 'border-primary/40 bg-primary/5'
+                : added
+                  ? 'border-amber-500/40 bg-amber-500/5'
+                  : 'border-destructive/40 bg-destructive/5',
+            )}
+          >
+            <p className="flex items-center gap-2 text-sm font-semibold">
+              {allOk ? (
+                <>
+                  <CheckCircle2 className="h-5 w-5 text-primary" aria-hidden />
+                  <span className="text-primary">Data added successfully — everything is live in the catalog.</span>
+                </>
+              ) : added ? (
+                <>
+                  <AlertTriangle className="h-5 w-5 text-amber-600" aria-hidden />
+                  <span className="text-amber-600">
+                    Partially added — {report.failedRows} row{report.failedRows > 1 ? 's' : ''} did
+                    not go in. Fix the rows below and upload the file again.
+                  </span>
+                </>
+              ) : (
+                <>
+                  <XCircle className="h-5 w-5 text-destructive" aria-hidden />
+                  <span className="text-destructive">
+                    No data was added — every row failed. Fix the errors below and upload again.
+                  </span>
+                </>
+              )}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-4 text-sm">
+              <span>Products added: <b>{report.importedProducts}</b></span>
+              <span>Variants added: <b>{report.importedVariants}</b></span>
+              <span className={report.failedRows > 0 ? 'text-destructive' : ''}>
+                Failed rows: <b>{report.failedRows}</b>
+              </span>
+            </div>
+            {report.errors.length > 0 && (
+              <div className="mt-3">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  What went wrong, row by row
+                </p>
+                <ul className="space-y-1 text-sm">
+                  {report.errors.map((e, i) => (
+                    <li key={i} className="rounded border border-destructive/30 bg-destructive/5 px-2 py-1">
+                      <span className="font-mono text-xs">row {e.row}</span> — {e.message}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }

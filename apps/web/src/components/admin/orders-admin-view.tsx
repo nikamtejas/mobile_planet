@@ -81,6 +81,19 @@ function ShipmentAdminPanel({ order, onChanged }: { order: OrderDto; onChanged: 
     }
   };
 
+  const syncTracking = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await ordersAdminApi.syncShipment(order.id);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Sync failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div className="rounded-lg border border-border p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -96,6 +109,11 @@ function ShipmentAdminPanel({ order, onChanged }: { order: OrderDto; onChanged: 
         )}
         {sh.attempts > 0 && (
           <span className="text-destructive">{sh.attempts} failed attempt{sh.attempts > 1 ? 's' : ''}</span>
+        )}
+        {sh.carrier === 'bluedart' && (
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void syncTracking()}>
+            Sync from Blue Dart
+          </Button>
         )}
       </div>
       {(sh.agentName || sh.lastLocation) && (

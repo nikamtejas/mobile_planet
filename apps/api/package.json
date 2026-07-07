@@ -11,6 +11,7 @@
     "seed": "tsx src/seed.ts",
     "make-admin": "tsx src/scripts/make-admin.ts",
     "clone-store-stock": "tsx src/scripts/clone-store-stock.ts",
+    "check-bluedart": "tsx src/scripts/check-bluedart.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "test": "vitest run",

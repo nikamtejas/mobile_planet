@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import type { CarrierCode } from '@mobile-planet/types';
 import { ApiError } from '../utils/errors';
+import { env } from '../config/env';
+import { bluedartConfigured, generateWaybill, getTransitTime, registerPickup } from './bluedart.service';
 
 /**
  * Carrier abstraction for reverse logistics (return pickups).
@@ -40,6 +42,10 @@ export interface DeliveryBooking {
   address: PickupAddress;
   /** Serviceability ETA for the destination pincode, in days. */
   etaDays: number;
+  /** Declared parcel value in rupees (customs/insurance on real carriers). */
+  declaredValue?: number;
+  /** COD amount in rupees the agent must collect; 0/absent for prepaid. */
+  codAmount?: number;
 }
 
 export interface BookedDelivery {
@@ -77,6 +83,44 @@ const internalCarrier: CarrierAdapter = {
 };
 
 /**
+ * Blue Dart (DHL eCommerce India) adapter — real waybills, pickups and EDDs
+ * via the Blue Dart API Suite (see bluedart.service).
+ */
+const bluedartCarrier: CarrierAdapter = {
+  code: 'bluedart',
+  async schedulePickup(booking): Promise<ScheduledPickup> {
+    const pickupDate = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const res = await registerPickup({
+      reference: booking.orderNo,
+      address: booking.address,
+      pickupDate,
+    });
+    return { carrier: 'bluedart', trackingId: res.tokenNumber, expectedAt: pickupDate };
+  },
+  async bookDelivery(booking): Promise<BookedDelivery> {
+    const wb = await generateWaybill({
+      orderNo: booking.orderNo,
+      consignee: booking.address,
+      declaredValue: booking.declaredValue ?? 0,
+      codAmount: booking.codAmount ?? 0,
+    });
+    let expectedAt = wb.expectedAt;
+    if (!expectedAt) {
+      // Waybill responses don't always carry an EDD — ask the transit-time API.
+      expectedAt = await getTransitTime(env.BLUEDART_SHIPPER_PINCODE, booking.address.pincode)
+        .then((t) => t.expectedAt)
+        .catch(() => undefined);
+    }
+    return {
+      carrier: 'bluedart',
+      trackingId: wb.awbNo,
+      expectedAt:
+        expectedAt ?? new Date(Date.now() + Math.max(1, booking.etaDays) * 24 * 60 * 60 * 1000),
+    };
+  },
+};
+
+/**
  * DHL Express adapter slot. To go live:
  *  1. Add DHL_API_KEY / DHL_ACCOUNT_NUMBER to config/env.
  *  2. Call the MyDHL API `POST /pickups` with the booking address and map the
@@ -103,13 +147,40 @@ const dhlCarrier: CarrierAdapter = {
   },
 };
 
+/** A carrier that tries the real one and books internally when it fails, so a
+ *  carrier outage (or incomplete sandbox credentials) never blocks an order. */
+function withInternalFallback(primary: CarrierAdapter): CarrierAdapter {
+  return {
+    code: primary.code,
+    async schedulePickup(booking) {
+      try {
+        return await primary.schedulePickup(booking);
+      } catch (err) {
+        console.error(`[carrier] ${primary.code} pickup failed — falling back to internal:`, err);
+        return internalCarrier.schedulePickup(booking);
+      }
+    },
+    async bookDelivery(booking) {
+      try {
+        return await primary.bookDelivery(booking);
+      } catch (err) {
+        console.error(`[carrier] ${primary.code} booking failed — falling back to internal:`, err);
+        return internalCarrier.bookDelivery(booking);
+      }
+    },
+  };
+}
+
 const carriers: Record<CarrierCode, CarrierAdapter> = {
   internal: internalCarrier,
+  bluedart: withInternalFallback(bluedartCarrier),
   dhl: dhlCarrier,
 };
 
-/** The carrier used for new return pickups. Switch to 'dhl' once configured. */
-export const DEFAULT_PICKUP_CARRIER: CarrierCode = 'internal';
+/** The carrier for new bookings: CARRIER_PROVIDER env (Blue Dart only when
+ *  its API credentials are actually present). */
+export const DEFAULT_PICKUP_CARRIER: CarrierCode =
+  env.CARRIER_PROVIDER === 'bluedart' && bluedartConfigured() ? 'bluedart' : 'internal';
 
 export function getCarrier(code: CarrierCode = DEFAULT_PICKUP_CARRIER): CarrierAdapter {
   return carriers[code];

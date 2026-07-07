@@ -733,10 +733,10 @@ export type ReturnMethod = 'pickup' | 'dropoff';
 
 /* ---- Return pickup: a courier agent collects the item from the customer ---- */
 
-/** Which carrier runs the reverse pickup. 'internal' = our own field team,
- *  driven manually by ops; 'dhl' = DHL Express via the MyDHL API (adapter slot
- *  reserved — see apps/api carrier.service). */
-export const carrierCodeSchema = z.enum(['internal', 'dhl']);
+/** Which carrier runs the shipment. 'internal' = our own field team, driven
+ *  manually by ops; 'bluedart' = Blue Dart / DHL eCommerce India via the
+ *  Blue Dart API Suite; 'dhl' = DHL Express (adapter slot reserved). */
+export const carrierCodeSchema = z.enum(['internal', 'bluedart', 'dhl']);
 export type CarrierCode = z.infer<typeof carrierCodeSchema>;
 
 /** Pickup milestones, Amazon-style: booked → agent on the job → en route

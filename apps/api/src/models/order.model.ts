@@ -94,7 +94,7 @@ const shipmentEventSchema = new Schema(
  *  over against the customer's delivery OTP. */
 const shipmentSchema = new Schema(
   {
-    carrier: { type: String, enum: ['internal', 'dhl'], default: 'internal' },
+    carrier: { type: String, enum: ['internal', 'bluedart', 'dhl'], default: 'internal' },
     trackingId: { type: String, required: true },
     status: { type: String, enum: SHIPMENT_STATUSES, default: 'booked' },
     agentName: { type: String },
@@ -126,7 +126,7 @@ const returnPickupEventSchema = new Schema(
  *  milestone so the customer sees agent/location/ETA like a forward shipment. */
 const returnPickupSchema = new Schema(
   {
-    carrier: { type: String, enum: ['internal', 'dhl'], default: 'internal' },
+    carrier: { type: String, enum: ['internal', 'bluedart', 'dhl'], default: 'internal' },
     trackingId: { type: String, required: true },
     status: { type: String, enum: PICKUP_STATUSES, default: 'scheduled' },
     agentName: { type: String },

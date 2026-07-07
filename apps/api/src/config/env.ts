@@ -115,6 +115,24 @@ const envSchema = z.object({
   // (the finder then falls back to pincode-prefix approximation).
   GEOCODER_URL: z.string().default('https://nominatim.openstreetmap.org/search'),
   GEOCODER_TIMEOUT_MS: z.coerce.number().int().positive().default(4000),
+
+  // Carrier: 'internal' = manual ops console; 'bluedart' = Blue Dart (DHL
+  // eCommerce India) API Suite. Blue Dart bookings fall back to internal when
+  // the API call fails, so checkout never breaks.
+  CARRIER_PROVIDER: z.enum(['internal', 'bluedart']).default('internal'),
+  BLUEDART_BASE_URL: z
+    .string()
+    .default('https://apigateway-sandbox.bluedart.com/in/transportation'),
+  BLUEDART_CLIENT_ID: z.string().optional(), // APIGEE consumer key
+  BLUEDART_CLIENT_SECRET: z.string().optional(), // APIGEE consumer secret
+  // Profile credentials Blue Dart issues separately (waybill/tracking calls).
+  BLUEDART_LOGIN_ID: z.string().optional(),
+  BLUEDART_LICENSE_KEY: z.string().optional(),
+  BLUEDART_API_TYPE: z.string().default('S'),
+  BLUEDART_CUSTOMER_CODE: z.string().optional(), // billing customer code (CRC)
+  BLUEDART_ORIGIN_AREA: z.string().default('PNQ'), // must match shipper pincode region
+  BLUEDART_SHIPPER_PINCODE: z.string().default('411001'),
+  BLUEDART_SHIPPER_MOBILE: z.string().default('9999999999'),
 });
 
 const parsed = envSchema.safeParse(process.env);

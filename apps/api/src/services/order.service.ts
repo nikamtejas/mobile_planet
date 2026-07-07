@@ -48,6 +48,7 @@ import {
   refundPayment,
 } from './razorpay.service';
 import { generateInvoice } from './invoice.service';
+import { cancelWaybill, trackShipment as trackBluedart } from './bluedart.service';
 import {
   notifyOrderConfirmed,
   notifyOrderDelivered,
@@ -709,6 +710,11 @@ async function bookShipment(order: OrderDoc): Promise<void> {
       pincode: a.pincode,
     },
     etaDays: checkServiceability(a.pincode).etaDays,
+    declaredValue: Math.round(order.totals.total / 100),
+    codAmount:
+      order.paymentMethod === 'cod' && order.paymentStatus === 'pending'
+        ? Math.round(order.totals.total / 100)
+        : 0,
   });
   order.set('shipment', {
     carrier: booked.carrier,
@@ -817,6 +823,59 @@ export async function updateShipment(
   return toOrderDto(order, { admin: true });
 }
 
+/** Map a Blue Dart scan description onto our shipment milestones. */
+function bdScanToStatus(description: string): ShipmentStatus {
+  const d = description.toLowerCase();
+  if (/undelivered|not delivered|attempt|refused|address.*(wrong|incomplete)/.test(d)) return 'failed';
+  if (/delivered/.test(d)) return 'delivered';
+  if (/out for delivery/.test(d)) return 'out_for_delivery';
+  if (/pick(ed)?[ -]?up|picked/.test(d)) return 'picked_up';
+  return 'in_transit';
+}
+
+/** Pull live tracking from Blue Dart and mirror new scans onto the order's
+ *  shipment trail (events, status, EDD) — the ops "Sync from Blue Dart" button. */
+export async function syncShipmentTracking(id: string): Promise<OrderDto> {
+  const order = await adminFindOrder(id);
+  const s = order.shipment;
+  if (!s) throw new ApiError(409, 'NO_SHIPMENT', 'This order has no booked shipment');
+  if (s.carrier !== 'bluedart') {
+    throw new ApiError(409, 'NOT_CARRIER_TRACKED', 'Only Blue Dart shipments can be synced');
+  }
+
+  const tracking = await trackBluedart(s.trackingId);
+  const seen = new Set(s.events.map((e) => `${e.note ?? ''}|${e.location ?? ''}`));
+  let highest = SHIPMENT_RANK[s.status as Exclude<ShipmentStatus, 'failed'>] ?? 0;
+
+  for (const scan of tracking.scans) {
+    const key = `${scan.description}|${scan.location ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const mapped = bdScanToStatus(scan.description);
+    s.events.push({
+      status: mapped,
+      at: scan.at ?? new Date(),
+      ...(scan.location ? { location: scan.location } : {}),
+      note: scan.description,
+    });
+    if (scan.location) s.lastLocation = scan.location;
+    if (mapped === 'failed') s.attempts = (s.attempts ?? 0) + 1;
+    const rank = SHIPMENT_RANK[mapped as Exclude<ShipmentStatus, 'failed'>];
+    if (rank !== undefined && rank > highest) {
+      highest = rank;
+      s.status = mapped;
+    }
+  }
+
+  if (tracking.expectedAt) s.expectedAt = tracking.expectedAt;
+  if (s.status === 'delivered' && !s.deliveredAt) {
+    s.deliveredAt = new Date();
+    settleDelivered(order);
+  }
+  await order.save();
+  return toOrderDto(order, { admin: true });
+}
+
 export async function adminUpdateStatus(id: string, status: OrderStatus): Promise<OrderDto> {
   const order = await adminFindOrder(id);
   // Guard: no changes once cancelled; forbid moving backwards through fulfilment.
@@ -837,6 +896,18 @@ export async function adminUpdateStatus(id: string, status: OrderStatus): Promis
   }
   // Shipping a delivery order books the forward shipment (tracking + EDD + OTP).
   if (status === 'shipped') await bookShipment(order);
+  // Cancelling a Blue Dart shipment also voids the AWB (best-effort — Blue
+  // Dart rejects cancellation once the parcel is in-scanned).
+  if (
+    status === 'cancelled' &&
+    order.shipment &&
+    order.shipment.carrier === 'bluedart' &&
+    order.shipment.status !== 'delivered'
+  ) {
+    cancelWaybill(order.shipment.trackingId).catch((err) =>
+      console.error(`[bluedart] could not cancel AWB ${order.shipment?.trackingId}:`, err),
+    );
+  }
   // Ops marking delivered from the dropdown is the no-OTP escape hatch — keep
   // the shipment trail consistent with the order status.
   if (status === 'delivered' && order.shipment && order.shipment.status !== 'delivered') {

@@ -34,6 +34,7 @@ import {
   refundOrder,
   syncRefundStatus,
   updateReturnPickup,
+  syncShipmentTracking,
   updateShipment,
 } from '../services/order.service';
 import { OrderModel } from '../models/order.model';
@@ -212,6 +213,15 @@ ordersAdminRouter.patch(
     }
   },
 );
+
+// Pull live tracking from Blue Dart and mirror new scans onto the shipment.
+ordersAdminRouter.post('/:id/shipment/sync', async (req, res, next) => {
+  try {
+    res.json({ data: await syncShipmentTracking(req.params.id as string) });
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Confirm a manually-settled (COD bank/UPI) payout went out. Audited.
 ordersAdminRouter.post('/:id/refunds/:refundId/complete', async (req, res, next) => {

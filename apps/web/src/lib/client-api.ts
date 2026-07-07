@@ -462,6 +462,9 @@ export const ordersAdminApi = {
   /** Move the forward shipment through its milestones (delivered needs the customer's OTP). */
   updateShipment: (id: string, body: ShipmentUpdate) =>
     req<{ data: OrderDto }>(`/api/admin/orders/${id}/shipment`, { method: 'PATCH', body }),
+  /** Pull live tracking from Blue Dart onto the shipment trail. */
+  syncShipment: (id: string) =>
+    req<{ data: OrderDto }>(`/api/admin/orders/${id}/shipment/sync`, { method: 'POST' }),
   /** Refunds/returns work queue with stage filter + summary tiles. */
   listRefunds: (params: { page?: number; stage?: string; q?: string } = {}) =>
     req<AdminRefundListDto>(`/api/admin/orders/refunds${qs(params)}`),

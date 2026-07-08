@@ -55,7 +55,18 @@ function UserRow({ u, onChanged }: { u: AdminUserDto; onChanged: () => void }) {
 export function UsersAdminView() {
   const [users, setUsers] = useState<AdminUserDto[]>([]);
   const [q, setQ] = useState('');
-  const load = useCallback(() => usersAdminApi.list(q || undefined).then((r) => setUsers(r.data)), [q]);
+  const [debouncedQ, setDebouncedQ] = useState('');
+
+  // Debounce the search box so typing doesn't fire a request per keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
+  const load = useCallback(
+    () => usersAdminApi.list(debouncedQ || undefined).then((r) => setUsers(r.data)),
+    [debouncedQ],
+  );
   useEffect(() => { void load(); }, [load]);
 
   return (

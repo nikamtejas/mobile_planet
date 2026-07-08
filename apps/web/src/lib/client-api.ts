@@ -146,7 +146,7 @@ function apiErrorMessage(json: unknown, fallback: string): string {
 
 async function req<T>(
   path: string,
-  opts: { method?: string; body?: unknown; auth?: boolean } = {},
+  opts: { method?: string; body?: unknown; auth?: boolean; cache?: RequestCache } = {},
   isRetry = false,
 ): Promise<T> {
   const headers: Record<string, string> = {
@@ -159,6 +159,7 @@ async function req<T>(
   const res = await fetch(`${BASE}${path}`, {
     method: opts.method ?? 'GET',
     headers,
+    ...(opts.cache ? { cache: opts.cache } : {}),
     ...(opts.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
   });
 
@@ -399,9 +400,13 @@ const qs = (params: Record<string, string | number | undefined>): string => {
 
 export const catalogAdminApi = {
   // Products + variants are read through the public catalog and mutated via admin routes.
+  // The public routes are cached (Cache-Control: max-age=60) for storefront traffic, so
+  // admin reads opt out with `no-store` — otherwise a save-then-reload can show a stale
+  // browser-cached response (e.g. a just-added image missing from the reloaded list).
   listProducts: (query = '') =>
-    req<Paginated<ProductCardDto>>(`/api/products${query ? `?${query}` : ''}`),
-  getProduct: (slug: string) => req<{ data: ProductDetailDto }>(`/api/products/${slug}`),
+    req<Paginated<ProductCardDto>>(`/api/products${query ? `?${query}` : ''}`, { cache: 'no-store' }),
+  getProduct: (slug: string) =>
+    req<{ data: ProductDetailDto }>(`/api/products/${slug}`, { cache: 'no-store' }),
   createProduct: (body: Partial<ProductInput>) =>
     req<{ data: { id: string; slug: string } }>('/api/admin/catalog/products', {
       method: 'POST',

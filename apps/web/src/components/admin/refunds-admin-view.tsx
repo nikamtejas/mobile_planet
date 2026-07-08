@@ -55,19 +55,27 @@ export function RefundsAdminView() {
   const [page, setPage] = useState(1);
   const [stage, setStage] = useState('');
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [loading, setLoading] = useState(false);
+
+  // Debounce the order-no search box so typing doesn't fire a request per
+  // keystroke — the stage filter is a discrete click, no debounce needed.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
 
   const load = useCallback(() => {
     setLoading(true);
     ordersAdminApi
-      .listRefunds({ page, ...(stage ? { stage } : {}), ...(q ? { q } : {}) })
+      .listRefunds({ page, ...(stage ? { stage } : {}), ...(debouncedQ ? { q: debouncedQ } : {}) })
       .then((r) => {
         setOrders(r.data);
         setMeta(r.meta);
         setSummary(r.summary);
       })
       .finally(() => setLoading(false));
-  }, [page, stage, q]);
+  }, [page, stage, debouncedQ]);
 
   useEffect(() => {
     load();

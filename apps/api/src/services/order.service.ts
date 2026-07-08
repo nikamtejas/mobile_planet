@@ -265,7 +265,12 @@ export async function markOrderPaidByRazorpayOrderId(
 }
 
 export async function listOrders(userId: string): Promise<OrderDoc[]> {
-  return OrderModel.find({ userId }).sort({ createdAt: -1 });
+  // Read-only listing (toOrderDto only reads fields, never .save()s) — lean
+  // skips Mongoose document hydration, which matters here since Order nests
+  // items/timeline/shipment/refunds arrays.
+  return OrderModel.find({ userId })
+    .sort({ createdAt: -1 })
+    .lean() as unknown as Promise<OrderDoc[]>;
 }
 
 export async function getOrder(userId: string, id: string): Promise<OrderDoc> {
@@ -618,10 +623,14 @@ export async function adminListOrders(query: AdminOrderQuery): Promise<Paginated
   if (query.q) filter.orderNo = new RegExp(query.q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
 
   const [orders, total] = await Promise.all([
+    // Read-only listing (toOrderDto only reads fields, never .save()s) — lean
+    // skips Mongoose document hydration, which matters here since Order nests
+    // items/timeline/shipment/refunds arrays.
     OrderModel.find(filter)
       .sort({ createdAt: -1 })
       .skip(pageSkip(query.page, query.limit))
-      .limit(query.limit),
+      .limit(query.limit)
+      .lean() as unknown as Promise<OrderDoc[]>,
     OrderModel.countDocuments(filter),
   ]);
 

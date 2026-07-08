@@ -913,18 +913,25 @@ function CsvImport() {
 export function CatalogAdminView() {
   const [tab, setTab] = useState<'products' | 'import'>('products');
   const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
   const [products, setProducts] = useState<ProductCardDto[]>([]);
   const [brands, setBrands] = useState<BrandDto[]>([]);
   const [loading, setLoading] = useState(false);
 
+  // Debounce the search box so typing doesn't fire a request per keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedQ(q.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [q]);
+
   const load = useCallback(() => {
     setLoading(true);
-    const query = new URLSearchParams({ limit: '50', ...(q ? { q } : {}) }).toString();
+    const query = new URLSearchParams({ limit: '50', ...(debouncedQ ? { q: debouncedQ } : {}) }).toString();
     catalogAdminApi
       .listProducts(query)
       .then((r) => setProducts(r.data))
       .finally(() => setLoading(false));
-  }, [q]);
+  }, [debouncedQ]);
 
   useEffect(() => {
     load();

@@ -257,6 +257,11 @@ const orderSchema = new Schema(
 
 orderSchema.index({ userId: 1, createdAt: -1 });
 orderSchema.index({ razorpayOrderId: 1 });
+// Backs the admin console's default (unfiltered) recency listing and the
+// dashboard's date-ranged aggregations.
+orderSchema.index({ createdAt: -1 });
+// Backs the admin console's status filter (most common admin query).
+orderSchema.index({ status: 1, createdAt: -1 });
 
 export type Order = InferSchemaType<typeof orderSchema>;
 export type OrderDoc = HydratedDocument<Order>;
